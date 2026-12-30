@@ -32,6 +32,8 @@ add_library(DummyAssetsCore STATIC
     Properties.hpp
     Schema.cpp
     Schema.hpp
+    SkeletalMesh.cpp
+    SkeletalMesh.hpp
 )
 target_include_directories(DummyAssetsCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(DummyAssetsCore PRIVATE meshoptimizer)

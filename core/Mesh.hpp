@@ -1,4 +1,4 @@
-// Static meshes: boxes that stand in for the game's meshes, simplified versions, and writing them the way UDK does.
+// Meshes: boxes that stand in for the game's meshes, simplified versions, and writing static meshes the way UDK does.
 #pragma once
 
 #include <array>
@@ -12,7 +12,7 @@ struct Bounds {
     float radius = 0;
 };
 
-using Triangle = std::array<std::uint16_t, 3>;    // clockwise seen from the front
+using Triangle = std::array<std::uint32_t, 3>;    // clockwise seen from the front
 
 struct Mesh {
     static constexpr int MAX_UV_SETS = 4;
@@ -26,11 +26,13 @@ struct Mesh {
         Packed tangent {}, normal {};
         std::array<Uv, MAX_UV_SETS> uv {};
         std::uint32_t color = ~0u;
+        std::array<std::uint8_t, 4> bones {}, weights {};    // of a skeletal mesh. The weights add up to 255
     };
     struct Section {
         std::int32_t material = 0;    // a reference in the output, 0 for none
         std::int32_t collision = 1, oldCollision = 1, shadow = 1;
         std::size_t triangles = 0;    // those after the ones of the section before
+        std::vector<std::uint16_t> bones;    // of a skeletal mesh: what the bones of the vertices refer to
     };
 
     std::vector<Vertex> vertices;
@@ -49,7 +51,12 @@ Mesh boxMesh(Bounds& bounds, const std::vector<std::int32_t>& materials);
 // there are too many sections for that, the result is empty.
 Mesh simplify(const Mesh& mesh, std::size_t maxVertices);
 
-// The native data of a StaticMesh. A mesh without sections is valid as well, but nothing is drawn. `body` is the
+// World units per unit of UV, as UDK stores it for the streaming of textures
+float streamingFactor(const Mesh& mesh, std::size_t uvSet);
+
+std::uint16_t toHalf(float value);
+
+// The native data of a StaticMesh, with at most 65,535 vertices. A mesh without sections is valid as well, but nothing is drawn. `body` is the
 // reference to the simple collision
 void writeMesh(Output::Export& e, const Bounds& bounds, const Mesh& mesh, std::int32_t body, View guid);
 

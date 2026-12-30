@@ -26,7 +26,6 @@ constexpr struct {
     { "ObjectReferencer", "Loader objects" },
     { "ObjectRedirector", "Loader objects" },
     { "Prefab", "Unsupported classes" },
-    { "SkeletalMesh", "Unsupported classes" },
     { "AnimSet", "Unsupported classes" },
     { "AnimSequence", "Unsupported classes" },
     { "MorphTargetSet", "Unsupported classes" },
@@ -248,7 +247,7 @@ private:
     // Classes whose data after the properties is written anew. For all others there must be none
     bool rebuilds(const Item& i) {
         for (const char* c : { "StaticMesh", "Texture2D", "TextureCube", "TextureRenderTarget2D", "TextureRenderTargetCube", "Material",
-                 "MaterialInstance", "StaticMeshComponent", "RB_BodySetup", "AkBank" }) {
+                 "MaterialInstance", "StaticMeshComponent", "RB_BodySetup", "AkBank", "SkeletalMesh", "PhysicsAssetInstance" }) {
             if (isA(i, c)) {
                 return true;
             }
@@ -331,6 +330,9 @@ private:
         if (isA(i, "StaticMesh")) {
             return writeMesh(i, e);
         }
+        if (isA(i, "SkeletalMesh")) {
+            return writeSkeletal(i, e);
+        }
         if (isA(i, "Texture2D")) {
             return writeTexture(i, e);
         }
@@ -346,6 +348,13 @@ private:
         }
         else if (isA(i, "StaticMeshComponent") || isA(i, "RB_BodySetup")) {
             e.body.putAs<std::int32_t>(0);    // no light maps, no cooked physics
+        }
+        else if (isA(i, "PhysicsAssetInstance")) {    // pairs of bodies that do not collide: two numbers and a bool each
+            Reader r = mPackage.reader(*i.object);
+            r.seek(i.nativeAt);
+            const std::int32_t pairs = r.count(12);
+            e.body.put(pairs);
+            e.body.raw(r.take(12 * std::int64_t(pairs)));
         }
     }
 
@@ -413,26 +422,10 @@ private:
             materials.push_back(0);
         }
 
-        Mesh mesh;
-        bool isOriginal = false;
-        if (mOptions.maxVertices > 0) {
-            if (!source.mesh.triangles.empty()) {
-                const bool fits = source.mesh.vertices.size() <= static_cast<std::size_t>(mOptions.maxVertices);
-                mesh = fits ? std::move(source.mesh) : simplify(source.mesh, static_cast<std::size_t>(mOptions.maxVertices));
-                isOriginal = !mesh.triangles.empty();
-                mReport.notes[!isOriginal ? "Meshes with too many materials for the vertex limit, replaced with boxes"
-                        : fits            ? "Meshes with all vertices"
-                                          : "Meshes simplified"]++;
-            }
-            else if (error.empty()) {
-                error = "no triangles";
-            }
-        }
+        Mesh mesh = reduce(i, source.mesh, error);
+        const bool isOriginal = !mesh.triangles.empty();
         if (mOptions.maxVertices != NO_FACES && !isOriginal) {
             mesh = boxMesh(source.bounds, materials);
-        }
-        if (!error.empty() && mOptions.maxVertices != NO_FACES) {
-            problem(i, (mOptions.maxVertices > 0 ? "replaced with a box: " : "materials could not be read, one empty slot used instead: ") + error);
         }
 
         const bool keepsCollision = mOptions.maxVertices == UNLIMITED && isOriginal;
@@ -445,6 +438,88 @@ private:
         }
         writeProperties(i, e);
         dummyassets::writeMesh(e, source.bounds, mesh, keepsCollision ? resolve(source.body) : 0, guid(mPackage.path(*i.object, false)));
+    }
+
+    // The geometry within the limit, or nothing if there has to be a box or no faces. Moves it out of `original`
+    Mesh reduce(const Item& i, Mesh& original, std::string& error) {
+        Mesh mesh;
+        if (mOptions.maxVertices > 0) {
+            if (!original.triangles.empty()) {
+                const bool fits = original.vertices.size() <= static_cast<std::size_t>(mOptions.maxVertices);
+                mesh = fits ? std::move(original) : simplify(original, static_cast<std::size_t>(mOptions.maxVertices));
+                mReport.notes[mesh.triangles.empty() ? "Meshes with too many materials for the vertex limit, replaced with boxes"
+                        : fits                       ? "Meshes with all vertices"
+                                                     : "Meshes simplified"]++;
+            }
+            else if (error.empty()) {
+                error = "no triangles";
+            }
+        }
+        if (!error.empty() && mOptions.maxVertices != NO_FACES) {
+            problem(i, (mOptions.maxVertices > 0 ? "replaced with a box: " : "materials could not be read, one empty slot used instead: ") + error);
+        }
+        return mesh;
+    }
+
+    // The skeleton, the sockets and the list of materials stay the same for each quality
+    void writeSkeletal(Item& i, Output::Export& e) {
+        Reader r = mPackage.reader(*i.object);
+        r.seek(i.nativeAt);
+        const auto isOn = [&](const char* name) {
+            const Property* p = find(i.properties, name);
+            const Bytes* b = p ? std::get_if<Bytes>(&p->value.data) : nullptr;
+            return b && !b->empty() && b->front();
+        };
+        std::string error;
+        SkeletalMesh source = readSkeletalMesh(mPackage, r, isOn("bHasVertexColors"), error);
+        for (std::int32_t& m : source.materials) {
+            m = resolve(m);
+        }
+        const std::size_t vertices = source.mesh.vertices.size();
+        Mesh box;
+        if (mOptions.maxVertices != NO_FACES) {
+            box = skeletalBox(source);
+        }
+        Mesh mesh = reduce(i, source.mesh, error);
+        if (mesh.triangles.empty()) {
+            mesh = std::move(box);
+        }
+
+        const bool isOriginal = !mesh.vertices.empty() && mesh.vertices.size() == vertices;
+        removeIf(i.properties, [&](const Property& p) {
+            const std::string& n = p.name.text;
+            // The simulation of cloth refers to vertices
+            const bool isCloth = p.kind == Kind::Array && !n.starts_with("Clothing") && (n.starts_with("Cloth") || n.starts_with("SoftBody"));
+            return n == "PerPolyCollisionBones" || n == "AddToParentPerPolyCollisionBone" || (n == "bHasVertexColors" && !mesh.hasColors)
+                || (!isOriginal && (isCloth || n == "NumFreeClothVerts"));
+        });
+        keepFirstLevel(i.properties);
+        const Property* clothing = find(i.properties, "ClothingAssets");
+        const auto* assets = clothing ? std::get_if<std::shared_ptr<Array>>(&clothing->value.data) : nullptr;
+        writeProperties(i, e);
+        writeSkeletalMesh(mOutput, e, source, mesh, assets ? (*assets)->count : 0);
+    }
+
+    // UDK expects one entry for each level of detail
+    static void keepFirstLevel(Properties& list) {
+        Property* info = find(list, "LODInfo");
+        auto* levels = info ? std::get_if<std::shared_ptr<Array>>(&info->value.data) : nullptr;
+        if (!levels || (*levels)->items.empty() || !std::holds_alternative<Properties>((*levels)->items[0].data)) {
+            removeIf(list, [](const Property& p) { return p.name.text == "LODInfo"; });
+            list.push_back(makeArray("LODInfo", { Value { Properties {} } }));
+            return;
+        }
+        (*levels)->items.resize(1);
+        (*levels)->count = 1;
+        // Triangles are not sorted. There still has to be an entry for each section
+        auto* sorting = find(std::get<Properties>((*levels)->items[0].data), "TriangleSortSettings");
+        if (auto* settings = sorting ? std::get_if<std::shared_ptr<Array>>(&sorting->value.data) : nullptr) {
+            for (Value& v : (*settings)->items) {
+                if (auto* setting = std::get_if<Properties>(&v.data)) {
+                    removeIf(*setting, [](const Property& p) { return p.name.text == "TriangleSorting"; });
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------ textures

@@ -77,6 +77,33 @@ float fromHalf(std::uint16_t h) {
     return h & 0x8000 ? -value : value;
 }
 
+// Always valid numbers
+Bounds readBounds(Reader& r) {
+    auto bounds = r.get<Bounds>();
+    for (float& x : bounds.extent) {
+        x = std::isfinite(x) ? std::abs(x) : 0;
+    }
+    for (float& x : bounds.origin) {
+        if (!std::isfinite(x)) {
+            x = 0;
+        }
+    }
+    if (!std::isfinite(bounds.radius)) {
+        bounds.radius = std::hypot(bounds.extent[0], bounds.extent[1], bounds.extent[2]);
+    }
+    return bounds;
+}
+
+bool isMaterial(const Object* o) {
+    return !o || o->className.starts_with("Material") || o->className == "DecalMaterial";
+}
+
+void checkPosition(const Mesh::Vec& position) {
+    if (!std::all_of(position.begin(), position.end(), [](float x) { return std::isfinite(x); })) {
+        throw PackageError("invalid vertex position");
+    }
+}
+
 // Up to the first section
 void skipCollision(Reader& r, const BulkLayout& layout) {
     r.skip(24);    // the box of the collision tree
@@ -103,8 +130,7 @@ std::vector<Mesh::Section> readSections(const Package& package, Reader& r) {
     for (std::int32_t s = 0; s < sections; ++s) {
         Mesh::Section& section = out.emplace_back();
         section.material = package.reference(r);
-        if (const Object* m = package.object(section.material);
-            m && !m->className.starts_with("Material") && m->className != "DecalMaterial") {
+        if (!isMaterial(package.object(section.material))) {
             throw PackageError("invalid material reference");
         }
         section.collision = r.i32();
@@ -140,9 +166,7 @@ void readVertices(Reader& r, Mesh& mesh, bool onlySizes) {
     else {
         for (Mesh::Vertex& v : mesh.vertices) {
             v.position = r.get<Mesh::Vec>();
-            if (!std::all_of(v.position.begin(), v.position.end(), [](float x) { return std::isfinite(x); })) {
-                throw PackageError("invalid vertex position");
-            }
+            checkPosition(v.position);
         }
     }
 
@@ -195,9 +219,143 @@ void readVertices(Reader& r, Mesh& mesh, bool onlySizes) {
     mesh.triangles.resize(triangles);    // a few meshes have some more, which no section uses
     if (!onlySizes) {
         for (Triangle& t : mesh.triangles) {
-            t = r.get<Triangle>();
-            if (std::any_of(t.begin(), t.end(), [&](std::uint16_t i) { return i >= count; })) {
-                throw PackageError("invalid vertex index");
+            for (std::uint32_t& i : t) {
+                i = r.get<std::uint16_t>();
+                if (i >= count) {
+                    throw PackageError("invalid vertex index");
+                }
+            }
+        }
+    }
+}
+
+// What draws a part of a skeletal mesh
+struct SkeletalChunk {
+    std::size_t firstVertex = 0, vertices = 0;
+    std::vector<std::uint16_t> bones;
+};
+
+SkeletalChunk readChunk(Reader& r) {
+    constexpr std::int64_t RIGID = 61, SOFT = 68;    // the source vertices, which the game's packages do not have
+    SkeletalChunk chunk;
+    chunk.firstVertex = static_cast<std::size_t>(r.count(0));
+    r.skip(RIGID * r.count(RIGID));
+    r.skip(SOFT * r.count(SOFT));
+    for (std::int32_t n = r.count(2); n; --n) {
+        chunk.bones.push_back(r.get<std::uint16_t>());
+    }
+    chunk.vertices = static_cast<std::size_t>(r.count(0)) + static_cast<std::size_t>(r.count(0));
+    r.skip(4);    // the most influences
+    return chunk;
+}
+
+// The first level of detail
+void readSkeletalGeometry(Reader& r, const BulkLayout& layout, SkeletalMesh& out, bool hasColors, bool onlySizes) {
+    Mesh& mesh = out.mesh = {};
+    out.drawnVertices = 0;
+    if (!r.count()) {
+        throw PackageError("no level of detail");
+    }
+    std::vector<std::size_t> chunkOf, firstIndex;
+    std::size_t triangles = 0;
+    for (std::int32_t n = r.count(13); n; --n) {
+        Mesh::Section& section = mesh.sections.emplace_back();
+        section.material = r.get<std::int16_t>();
+        chunkOf.push_back(r.get<std::uint16_t>());
+        firstIndex.push_back(static_cast<std::size_t>(r.count(0)));
+        section.triangles = static_cast<std::size_t>(r.count(0));
+        triangles += section.triangles;
+        r.skip(1);
+    }
+    r.skip(4);
+    const auto indexSize = r.get<std::uint8_t>();
+    if (indexSize != 2 && indexSize != 4) {
+        throw PackageError("unexpected index size");
+    }
+    const std::size_t indexCount = arrayCount(r, indexSize);
+    if (3 * triangles > indexCount) {
+        throw PackageError("triangles are missing");
+    }
+    const Reader indices = r;
+    r.skip(std::int64_t(indexSize) * std::int64_t(indexCount));
+    r.skip(2 * std::int64_t(r.count(2)));    // the bones that are used
+
+    std::vector<SkeletalChunk> chunks;
+    for (std::int32_t n = r.count(28); n; --n) {
+        chunks.push_back(readChunk(r));
+    }
+    r.skip(8);
+    const View required = r.take(r.count());
+    out.requiredBones.assign(required.begin(), required.end());
+    readBulk(r, layout);    // the points of the source
+    r.skip(4);
+
+    mesh.uvSets = r.i32();
+    mesh.fullPrecision = r.i32() != 0;
+    r.skip(4 + 24);    // how positions would be compressed
+    if (mesh.uvSets < 1 || mesh.uvSets > Mesh::MAX_UV_SETS) {
+        throw PackageError("unexpected number of UV sets");
+    }
+    const std::int32_t stride = 28 + (mesh.fullPrecision ? 8 : 4) * mesh.uvSets;
+    mesh.vertices.resize(arrayCount(r, stride));
+    if (onlySizes) {
+        r.skip(std::int64_t(stride) * std::int64_t(mesh.vertices.size()));
+    }
+    else {
+        for (Mesh::Vertex& v : mesh.vertices) {
+            v.tangent = r.get<Mesh::Packed>();
+            v.normal = r.get<Mesh::Packed>();
+            v.bones = r.get<Mesh::Packed>();
+            v.weights = r.get<Mesh::Packed>();
+            v.position = r.get<Mesh::Vec>();
+            checkPosition(v.position);
+            for (std::size_t k = 0; k < static_cast<std::size_t>(mesh.uvSets); ++k) {
+                for (float& x : v.uv[k]) {
+                    x = mesh.fullPrecision ? r.get<float>() : fromHalf(r.get<std::uint16_t>());
+                }
+            }
+        }
+    }
+    if (hasColors) {
+        if (arrayCount(r, 4) != mesh.vertices.size()) {
+            throw PackageError("the vertex colors do not fit");
+        }
+        mesh.hasColors = true;
+        for (Mesh::Vertex& v : mesh.vertices) {
+            v.color = r.u32();
+        }
+    }
+
+    for (std::size_t s = 0; s < mesh.sections.size(); ++s) {
+        Mesh::Section& section = mesh.sections[s];
+        if (chunkOf[s] >= chunks.size() || firstIndex[s] + 3 * section.triangles > indexCount) {
+            throw PackageError("the sections do not fit");
+        }
+        const SkeletalChunk& chunk = chunks[chunkOf[s]];
+        out.drawnVertices += std::min(chunk.vertices, 3 * section.triangles);
+        section.bones = chunk.bones;
+        if (std::any_of(chunk.bones.begin(), chunk.bones.end(), [&](std::uint16_t b) { return b >= out.bones.size(); })) {
+            throw PackageError("a bone does not exist");
+        }
+        const std::size_t first = mesh.triangles.size();
+        mesh.triangles.resize(first + section.triangles);
+        if (onlySizes) {
+            continue;
+        }
+        Reader at = indices;
+        at.skip(std::int64_t(indexSize) * std::int64_t(firstIndex[s]));
+        for (std::size_t t = first; t < mesh.triangles.size(); ++t) {
+            for (std::uint32_t& i : mesh.triangles[t]) {
+                i = indexSize == 2 ? at.get<std::uint16_t>() : at.u32();
+                if (i < chunk.firstVertex || i >= chunk.firstVertex + chunk.vertices || i >= mesh.vertices.size()) {
+                    throw PackageError("invalid vertex index");
+                }
+                const Mesh::Vertex& v = mesh.vertices[i];
+                for (std::size_t k = 0; k < 4; ++k) {
+                    if (v.weights[k] && v.bones[k] >= chunk.bones.size()) {
+                        throw PackageError("invalid bone index");
+                    }
+                }
             }
         }
     }
@@ -273,19 +431,7 @@ std::vector<Mip> readMips(Reader start) {
 
 MeshSource readMesh(const Package& package, Reader r, std::string& problem, bool onlySizes) {
     MeshSource out;
-    out.bounds = r.get<Bounds>();
-    for (float& x : out.bounds.extent) {
-        x = std::isfinite(x) ? std::abs(x) : 0;
-    }
-    for (float& x : out.bounds.origin) {
-        if (!std::isfinite(x)) {
-            x = 0;
-        }
-    }
-    if (!std::isfinite(out.bounds.radius)) {
-        out.bounds.radius = std::hypot(out.bounds.extent[0], out.bounds.extent[1], out.bounds.extent[2]);
-    }
-
+    out.bounds = readBounds(r);
     try {
         out.body = package.reference(r);
         Reader vertices = withLayouts(r, [&](Reader& at, const BulkLayout& layout) {
@@ -301,6 +447,53 @@ MeshSource readMesh(const Package& package, Reader r, std::string& problem, bool
         problem = e.what();
         out.mesh.vertices.clear();
         out.mesh.triangles.clear();
+    }
+    return out;
+}
+
+SkeletalMesh readSkeletalMesh(const Package& package, Reader r, bool hasColors, std::string& problem, bool onlySizes) {
+    SkeletalMesh out;
+    out.bounds = readBounds(r);
+    for (std::int32_t n = r.count(4); n; --n) {
+        out.materials.push_back(package.reference(r));
+        if (!isMaterial(package.object(out.materials.back()))) {
+            throw PackageError("invalid material reference");
+        }
+    }
+    out.origin = r.get<std::array<float, 3>>();
+    out.rotation = r.get<std::array<std::int32_t, 3>>();
+    for (std::int32_t n = r.count(52); n; --n) {
+        Bone& b = out.bones.emplace_back();
+        b.name = package.name(r);
+        b.flags = r.u32();
+        b.pose = r.get<std::array<float, 7>>();
+        b.children = r.i32();
+        b.parent = r.i32();
+        b.color = r.u32();
+    }
+    if (out.bones.empty()) {
+        throw PackageError("no skeleton");
+    }
+    for (const Bone& b : out.bones) {
+        if (b.parent < 0 || static_cast<std::size_t>(b.parent) >= out.bones.size()) {
+            throw PackageError("invalid skeleton");
+        }
+    }
+    out.depth = r.i32();
+
+    try {
+        withLayouts(r, [&](Reader& at, const BulkLayout& layout) {
+            readSkeletalGeometry(at, layout, out, hasColors, onlySizes);
+            return true;
+        });
+    }
+    catch (const PackageError& e) {
+        problem = e.what();
+        out.mesh = {};
+        out.requiredBones.clear();
+        for (std::size_t i = 0; i < std::min<std::size_t>(out.bones.size(), 256); ++i) {
+            out.requiredBones.push_back(static_cast<std::uint8_t>(i));
+        }
     }
     return out;
 }

@@ -8,6 +8,7 @@
 
 #include "Mesh.hpp"
 #include "Package.hpp"
+#include "SkeletalMesh.hpp"
 
 namespace dummyassets {
 
@@ -50,5 +51,9 @@ struct MeshSource {
 // Throws a PackageError if the bounds cannot be read. If only the rest cannot, `problem` says why, and there are no
 // vertices or not even sections. With `onlySizes`, vertices and triangles are counted but have no content
 MeshSource readMesh(const Package& package, Reader r, std::string& problem, bool onlySizes = false);
+
+// The same for a skeletal mesh. Without its skeleton, there is nothing to replace it with, so that is a PackageError as
+// well. `hasColors` is one of its properties
+SkeletalMesh readSkeletalMesh(const Package& package, Reader r, bool hasColors, std::string& problem, bool onlySizes = false);
 
 }

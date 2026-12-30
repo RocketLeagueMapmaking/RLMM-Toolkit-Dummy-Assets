@@ -2,6 +2,7 @@
 
     python tests/check_output.py <original> <result> [longest side of a texture] [vertices: a number, "box" or "all"]"""
 import math
+import struct
 import sys
 from collections import Counter
 from pathlib import Path
@@ -110,6 +111,76 @@ def check_mesh(old, new, o, n, offset, limit):
     check_tree(n, nodes, tree, at, box)
 
 
+def skeletal(p, o, offset):
+    """(bounds, materials, bones, [(material, bones of the chunk, first index, triangles, chunk)], indices, vertices, colors, ...) of a SkeletalMesh"""
+    props, r = p.read(o); colors = any(q.name == "bHasVertexColors" and q.value for q in props)
+    bounds = r.unpack("7f"); materials = [str(p.ref(r.i32())) for _ in range(r.i32())]; pose = r.unpack("3f3i")
+    bones = [(p.name(r), r.unpack("I7f2iI")) for _ in range(r.i32())]; depth = r.i32()
+    if r.i32() < 1: raise Broken("no level of detail")
+    parts = [r.unpack("2h2iB") for _ in range(r.i32())]; r.skip(4); size = r.unpack("B"); again, n = r.unpack("2i")
+    if n and again != size: raise Broken("another index size")
+    indices = [r.unpack("H" if size == 2 else "I") for _ in range(n)]; active = [r.unpack("H") for _ in range(r.i32())]; chunks = []
+    for _ in range(r.i32()):
+        first = r.i32(); rigid = [r.unpack("3f12B8fIB") for _ in range(r.i32())]; soft = [r.unpack("3f12B8fI8B") for _ in range(r.i32())]
+        chunks.append((first, rigid, soft, [r.unpack("H") for _ in range(r.i32())], r.unpack("3i")))
+    _, count = r.unpack("2i"); required = [r.unpack("B") for _ in range(r.i32())]; flags, elements, size = r.unpack("I2i")
+    if offset and r.i32() != r.pos: raise Broken("bulk data at the wrong place")
+    points = [r.i32() for _ in range(size // 4)]; uvs = r.i32()
+    again, full, _ = r.unpack("3i"); r.skip(24); stride, n = r.unpack("2i")
+    if again != uvs or n != count or stride != 28 + uvs * (8 if full else 4) or elements != len(points): raise Broken("another number of vertices")
+    vertices = [r.unpack(f"16B3f{uvs * 2}{'f' if full else 'e'}") for _ in range(n)]; tint = []
+    if colors: _, m = r.unpack("2i"); tint = [r.unpack("I") for _ in range(m)]
+    if r.i32(): raise Broken("more influences")
+    r.skip(5); a, b = r.unpack("2i"); r.skip(a * b)
+    names = [(p.name(r), r.i32()) for _ in range(r.i32())]
+    if r.unpack("3i") != (0, 0, 0): raise Broken("other data")
+    clothing = [r.i32() for _ in range(r.i32())]; factors = [r.unpack("f") for _ in range(r.i32())]
+    if r.i32() or r.pos != r.end: raise Broken("data left over")
+    return dict(bounds=bounds, materials=materials, pose=pose, bones=bones, depth=depth, parts=parts, indices=indices, active=active, chunks=chunks, required=required,
+                points=points, vertices=vertices, colors=tint, names=names, clothing=clothing, factors=factors)
+
+
+def check_skeletal(old, new, o, n, offset, limit):
+    a, b = skeletal(old, o, offset), skeletal(new, n, True)
+    for key in ("materials", "pose", "bones", "depth", "required", "names", "clothing"):
+        if a[key] != b[key]: wrong(n, f"other {key}")
+    if [name for name, _ in b["names"]] != [name for name, _ in b["bones"]]: wrong(n, "bones can't be found by name")
+    vertices, parts, chunks = b["vertices"], b["parts"], b["chunks"]
+    if limit == "0":
+        if vertices or parts or b["indices"]: wrong(n, "has faces")
+        return
+    if len(parts) != max(len(a["parts"]), 1) or [p[0] for p in parts] != [p[0] for p in a["parts"]]: wrong(n, "other sections")
+    end = at = 0; low, high = [min(v[16 + k] for v in vertices) for k in range(3)], [max(v[16 + k] for v in vertices) for k in range(3)]
+    def corners(mesh, part):                            # what a section draws, without the order of vertices
+        bones = mesh["chunks"][part[1]][3]; out = []
+        for i in mesh["indices"][part[2]:part[2] + 3 * part[3]]:
+            v = mesh["vertices"][i]; out.append((v[:8], tuple((bones[v[8 + k]], v[12 + k]) for k in range(4) if v[12 + k]), v[16:], mesh["colors"][i] if mesh["colors"] else None))
+        return out
+    known = {c for p in a["parts"] for c in corners(a, p)} if limit not in ("box", "all") else set()
+    for i, (part, chunk) in enumerate(zip(parts, chunks)):
+        first, rigid, soft, bones, counts = chunk; used = b["indices"][part[2]:part[2] + 3 * part[3]]
+        if part[1] != i or part[2] != end or first != at or not part[3]: wrong(n, f"section {i} is wrong")
+        if min(used) != first or max(used) != first + len(rigid) + len(soft) - 1: wrong(n, f"section {i} has other vertices than its chunk")
+        if counts[:2] != (len(rigid), len(soft)) or len(bones) > 75 or max(bones) >= len(b["bones"]) or set(bones) - set(b["active"]): wrong(n, f"chunk {i} is wrong")
+        for k, s in enumerate([*rigid, *soft]):         # the source vertices have to be the drawn ones
+            v = vertices[first + k]; inside = (*s[24:25], 0, 0, 0, 255, 0, 0, 0) if k < len(rigid) else s[24:]
+            if v[16:19] != s[:3] or v[:3] != s[3:6] or v[4:7] != s[11:14] or [struct.unpack("<e", struct.pack("<e", x))[0] for x in s[15:15 + len(v) - 19]] != list(v[19:]): wrong(n, "a source vertex is another one"); break
+            if v[8:9] + v[12:16] != inside[:1] + inside[4:] or sum(v[12:16]) != 255 or (b["colors"] or [s[23]] * len(vertices))[first + k] != s[23]: wrong(n, "a source vertex has other bones or colors"); break
+            x, y, z = ([c / 127.5 - 1 for c in s[j:j + 3]] for j in (3, 7, 11)); sign = 1 if v[7] > 127 else -1
+            if any(abs(sign * (z[(j + 1) % 3] * x[(j + 2) % 3] - z[(j + 2) % 3] * x[(j + 1) % 3]) - y[j]) > 0.02 for j in range(3)): wrong(n, "a wrong bitangent"); break
+            if sum(1 for w in v[12:16] if w) > counts[2]: wrong(n, "too many influences"); break
+        end += 3 * part[3]; at += len(rigid) + len(soft)
+        if limit == "all" or (limit.isdigit() and len(a["vertices"]) <= int(limit)):
+            if corners(a, a["parts"][i]) != corners(b, part): wrong(n, f"section {i} draws something else")
+        elif limit != "box" and set(corners(b, part)) - known: wrong(n, "has new vertices")
+    if end != len(b["indices"]) or at != len(vertices): wrong(n, "something is not in a section")
+    if limit.isdigit() and len(vertices) > int(limit) and 3 * len(parts) <= int(limit): wrong(n, f"{len(vertices)} vertices are too many")
+    drawn = [a["vertices"][i][16:19] for i in a["indices"]]
+    if limit == "box" and any(abs(x - y) > 0.01 + 1e-3 * abs(x) for x, y in zip((*low, *high), [f(v[k] for v in drawn) for f in (min, max) for k in range(3)])): wrong(n, "the box doesn't fit")
+    if limit == "all" and any(abs(x - y) > 1e-3 * abs(x) for x, y in zip(a["factors"], b["factors"])): wrong(n, f"streaming factors {a['factors']} became {b['factors']}")
+    if any(vertices[i][16:19] != vertices[j][16:19] for i, j in zip(range(len(vertices)), map({p: k for k, p in enumerate(b["points"])}.get, b["points"]))): wrong(n, "a point has more than one position")
+
+
 def check_tree(n, nodes, tree, at, box):
     """Each triangle has to be inside of the box of its leaf."""
     def visit(node, start, count, low, high):
@@ -189,11 +260,12 @@ def main(original, result, limit=128, vertices="box"):
         if n.outer and not new.object(n.outer): wrong(n, "outside of everything")
         if n.flags & ARCHETYPE_FLAG != o.flags & ARCHETYPE_FLAG: wrong(n, "is an archetype in only one of them")
         if n.cls in REWRITTEN: previews[str(check_material(old, new, o, n, {k.path for k in before}).get("DiffuseColor"))] += 1; continue
-        ignored = ALWAYS | (mesh if n.cls == "StaticMesh" else TEXTURE if n.cls == "Texture2D" else cube if n.cls == "TextureCube" else set()) | ({"MaterialExpressionEditorX", "MaterialExpressionEditorY"} if n.cls.startswith("MaterialExpression") else set())
+        ignored = ALWAYS | (mesh if n.cls == "StaticMesh" else TEXTURE if n.cls == "Texture2D" else {"LODInfo", "bHasVertexColors"} if n.cls == "SkeletalMesh" else cube if n.cls == "TextureCube" else set()) | ({"MaterialExpressionEditorX", "MaterialExpressionEditorY"} if n.cls.startswith("MaterialExpression") else set())
         for what in compare(old.read(o)[0], props, exists, ignored): wrong(n, what)
         if n.cls == "StaticMesh": check_mesh(old, new, o, n, offset, vertices)
+        elif n.cls == "SkeletalMesh": check_skeletal(old, new, o, n, offset, vertices)
         elif n.cls == "Texture2D": check_texture(new, n, limit)
-        elif r.pos != r.end and n.cls not in ("StaticMeshComponent", "RB_BodySetup", "TextureCube", "TextureRenderTarget2D", "TextureRenderTargetCube", "TeamColorScriptedTexture_TA"): wrong(n, "data after its properties")
+        elif r.pos != r.end and n.cls not in ("StaticMeshComponent", "RB_BodySetup", "TextureCube", "TextureRenderTarget2D", "TextureRenderTargetCube", "TeamColorScriptedTexture_TA", "PhysicsAssetInstance"): wrong(n, "data after its properties")
     if new.wrong_sizes: problems.append(f"{new.wrong_sizes} structs with a wrong size")
     unused = set(range(1, len(new.imports) + 1)) - {-i.outer for i in new.imports} - {-e.class_index for e in new.exports} - {-e.archetype for e in new.exports}
     gone = Counter(o.cls for k, o in before.items() if k not in after)

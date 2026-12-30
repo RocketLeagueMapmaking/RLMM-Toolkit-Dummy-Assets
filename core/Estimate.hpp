@@ -12,6 +12,7 @@ struct PackageContent {
         std::size_t properties = 0, vertices = 0, triangles = 0, sections = 0;
         int uvSets = 1;
         bool fullPrecision = false, hasColors = false;
+        std::size_t bones = 0, materials = 0, drawnVertices = 0;    // only of skeletal meshes
     };
     struct TextureSize {
         std::size_t properties = 0;

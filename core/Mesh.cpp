@@ -57,7 +57,7 @@ Mesh boxes(const Bounds& b, const std::vector<std::int32_t>& materials) {
                 continue;
             }
             const float sign = side % 2 ? -1.0f : 1.0f;
-            const auto first = static_cast<std::uint16_t>(mesh.vertices.size());
+            const auto first = static_cast<std::uint32_t>(mesh.vertices.size());
             const std::size_t cell = 6 * s + side;
             for (int k = 0; k < 4; ++k) {
                 const float a = k == 1 || k == 2 ? 1.0f : -1.0f, c = k >= 2 ? 1.0f : -1.0f;
@@ -77,7 +77,7 @@ Mesh boxes(const Bounds& b, const std::vector<std::int32_t>& materials) {
                     (static_cast<float>(cell / columns) + 0.1f + 0.8f * x.uv[0][1]) / static_cast<float>(columns) };
                 mesh.vertices.push_back(x);
             }
-            auto at = [first](int i) { return static_cast<std::uint16_t>(first + i); };
+            auto at = [first](std::uint32_t i) { return first + i; };
             mesh.triangles.push_back({ at(0), at(2), at(1) });    // clockwise seen from the front
             mesh.triangles.push_back({ at(0), at(3), at(2) });
             section.triangles += 2;
@@ -125,7 +125,7 @@ struct Tree {
     Box around(std::span<const std::size_t> ids) const {
         Box b { { 1e30, 1e30, 1e30 }, { -1e30, -1e30, -1e30 } };
         for (std::size_t t : ids) {
-            for (std::uint16_t i : mesh.triangles[t]) {
+            for (std::uint32_t i : mesh.triangles[t]) {
                 for (std::size_t k = 0; k < 3; ++k) {
                     b.low[k] = std::min<double>(b.low[k], mesh.vertices[i].position[k]);
                     b.high[k] = std::max<double>(b.high[k], mesh.vertices[i].position[k]);
@@ -142,7 +142,7 @@ struct Tree {
         }
         auto middle = [&](std::size_t t, std::size_t k) {
             double sum = 0;
-            for (std::uint16_t i : mesh.triangles[t]) {
+            for (std::uint32_t i : mesh.triangles[t]) {
                 sum += mesh.vertices[i].position[k];
             }
             return sum;
@@ -191,37 +191,6 @@ float distance(const Vec& a, const Vec& b) {
     return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 }
 
-// World units per unit of UV, the way UDK picks it: the lower quartile over all triangles
-float streamingFactor(const Mesh& m, std::size_t uv) {
-    std::vector<float> ratios;
-    for (const Triangle& t : m.triangles) {
-        const Vertex &a = m.vertices[t[0]], &b = m.vertices[t[1]], &c = m.vertices[t[2]];
-        auto ratio = [&](const Vertex& x) {
-            return distance(a.position, x.position) / std::hypot(a.uv[uv][0] - x.uv[uv][0], a.uv[uv][1] - x.uv[uv][1]);
-        };
-        if (const float r = std::max(ratio(b), ratio(c)); std::isfinite(r)) {    // not without an area in the texture
-            ratios.push_back(r);
-        }
-    }
-    std::sort(ratios.rbegin(), ratios.rend());
-    return ratios.empty() ? 0 : ratios[ratios.size() * 3 / 4];
-}
-
-std::uint16_t half(float f) {
-    const auto sign = static_cast<std::uint16_t>(std::signbit(f) ? 0x8000 : 0);
-    f = std::abs(f);
-    if (!(f < 65504)) {
-        return sign | 0x7BFF;    // the largest one
-    }
-    if (f < 1.0f / 16384) {
-        return sign | static_cast<std::uint16_t>(std::lround(f * 16777216));    // has no exponent
-    }
-    int exponent;
-    const float mantissa = std::frexp(f, &exponent);
-    const int bits = static_cast<int>(std::lround((mantissa * 2 - 1) * 1024));
-    return sign | static_cast<std::uint16_t>(((exponent + 14) << 10) + bits);
-}
-
 template <class T>
 void putVec(Writer& w, const T& v) {
     for (float c : v) {
@@ -229,10 +198,10 @@ void putVec(Writer& w, const T& v) {
     }
 }
 
-void putIndices(Writer& w, const std::vector<std::uint16_t>& indices) {
+void putIndices(Writer& w, const std::vector<std::uint32_t>& indices) {
     w.put(std::int32_t(2), static_cast<std::int32_t>(indices.size()));
-    for (std::uint16_t i : indices) {
-        w.put(i);
+    for (std::uint32_t i : indices) {
+        w.put(static_cast<std::uint16_t>(i));
     }
 }
 
@@ -240,6 +209,19 @@ float areaOf(const std::vector<Vertex>& vertices, const std::uint32_t* corners) 
     const Vec &a = vertices[corners[0]].position, &b = vertices[corners[1]].position, &c = vertices[corners[2]].position;
     const Vec u { b[0] - a[0], b[1] - a[1], b[2] - a[2] }, v { c[0] - a[0], c[1] - a[1], c[2] - a[2] };
     return std::hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2;
+}
+
+// The bones of a vertex are positions in the list of its section
+void translateBones(Vertex& v, const std::vector<std::uint16_t>& from, std::vector<std::uint16_t>& to) {
+    constexpr std::size_t MAX_BONES = 75;    // that UDK can draw at once
+    for (std::size_t k = 0; k < 4 && !from.empty(); ++k) {
+        const std::uint16_t bone = v.weights[k] ? from.at(v.bones[k]) : to.at(0);
+        auto it = std::find(to.begin(), to.end(), bone);
+        if (it == to.end()) {
+            it = to.size() < MAX_BONES ? to.insert(to.end(), bone) : to.begin();
+        }
+        v.bones[k] = static_cast<std::uint8_t>(it - to.begin());
+    }
 }
 
 // Points all over the surface, more or less evenly
@@ -357,6 +339,37 @@ std::vector<std::uint32_t> cluster(const std::vector<Vertex>& vertices, const st
 
 }
 
+// World units per unit of UV, the way UDK picks it: the lower quartile over all triangles
+float streamingFactor(const Mesh& m, std::size_t uv) {
+    std::vector<float> ratios;
+    for (const Triangle& t : m.triangles) {
+        const Vertex &a = m.vertices[t[0]], &b = m.vertices[t[1]], &c = m.vertices[t[2]];
+        auto ratio = [&](const Vertex& x) {
+            return distance(a.position, x.position) / std::hypot(a.uv[uv][0] - x.uv[uv][0], a.uv[uv][1] - x.uv[uv][1]);
+        };
+        if (const float r = std::max(ratio(b), ratio(c)); std::isfinite(r)) {    // not without an area in the texture
+            ratios.push_back(r);
+        }
+    }
+    std::sort(ratios.rbegin(), ratios.rend());
+    return ratios.empty() ? 0 : ratios[ratios.size() * 3 / 4];
+}
+
+std::uint16_t toHalf(float f) {
+    const auto sign = static_cast<std::uint16_t>(std::signbit(f) ? 0x8000 : 0);
+    f = std::abs(f);
+    if (!(f < 65504)) {
+        return sign | 0x7BFF;    // the largest one
+    }
+    if (f < 1.0f / 16384) {
+        return sign | static_cast<std::uint16_t>(std::lround(f * 16777216));    // has no exponent
+    }
+    int exponent;
+    const float mantissa = std::frexp(f, &exponent);
+    const int bits = static_cast<int>(std::lround((mantissa * 2 - 1) * 1024));
+    return sign | static_cast<std::uint16_t>(((exponent + 14) << 10) + bits);
+}
+
 Mesh boxMesh(Bounds& b, const std::vector<std::int32_t>& materials) {
     const float longest = std::max(*std::max_element(b.extent.begin(), b.extent.end()), 0.01f);
     if (std::count_if(b.extent.begin(), b.extent.end(), [&](float x) { return x >= longest * FLAT; }) < 2) {
@@ -385,7 +398,7 @@ Mesh simplify(const Mesh& mesh, std::size_t maxVertices) {
     for (std::size_t s = 0; s < mesh.sections.size(); ++s) {
         std::vector<std::uint32_t> copies(mesh.vertices.size(), ~0u);
         for (std::size_t t = first; t < first + mesh.sections[s].triangles; ++t) {
-            for (std::uint16_t i : mesh.triangles[t]) {
+            for (std::uint32_t i : mesh.triangles[t]) {
                 if (copies[i] == ~0u) {
                     copies[i] = static_cast<std::uint32_t>(vertices.size());
                     vertices.push_back(mesh.vertices[i]);
@@ -447,13 +460,16 @@ Mesh simplify(const Mesh& mesh, std::size_t maxVertices) {
         }
         out.sections.push_back(mesh.sections[s]);
         out.sections.back().triangles = sorted.size() / 3;
-        std::map<std::uint32_t, std::uint16_t> position;
+        std::map<std::uint32_t, std::uint32_t> position;
         for (std::size_t i = 0; i < sorted.size(); i += 3) {
             Triangle& triangle = out.triangles.emplace_back();
             for (std::size_t k = 0; k < 3; ++k) {
-                const auto [it, isNew] = position.emplace(sorted[i + k], static_cast<std::uint16_t>(out.vertices.size()));
+                const auto [it, isNew] = position.emplace(sorted[i + k], static_cast<std::uint32_t>(out.vertices.size()));
                 if (isNew) {
                     out.vertices.push_back(vertices[sorted[i + k]]);
+                    if (const std::size_t from = sectionOf[sorted[i + k]]; from != s) {
+                        translateBones(out.vertices.back(), mesh.sections[from].bones, out.sections.back().bones);
+                    }
                 }
                 triangle[k] = it->second;
             }
@@ -487,8 +503,8 @@ void writeMesh(Output::Export& e, const Bounds& bounds, const Mesh& mesh, std::i
     }
     w.putAs<std::int32_t>(8, static_cast<std::int32_t>(tree.order.size()));
     for (std::size_t t : tree.order) {
-        for (std::uint16_t i : mesh.triangles[t]) {
-            w.put(i);
+        for (std::uint32_t i : mesh.triangles[t]) {
+            w.put(static_cast<std::uint16_t>(i));
         }
         w.put(static_cast<std::uint16_t>(sectionOf[t]));
     }
@@ -497,21 +513,21 @@ void writeMesh(Output::Export& e, const Bounds& bounds, const Mesh& mesh, std::i
     Writer raw;    // the source that UDK rebuilds the mesh from
     for (std::size_t t = 0; t < mesh.triangles.size(); ++t) {
         const Triangle& corners = mesh.triangles[t];
-        for (std::uint16_t i : corners) {
+        for (std::uint32_t i : corners) {
             putVec(raw, mesh.vertices[i].position);
         }
-        for (std::uint16_t i : corners) {
+        for (std::uint32_t i : corners) {
             for (const Uv& uv : mesh.vertices[i].uv) {
                 putVec(raw, uv);
             }
             raw.zeros((8 - Mesh::MAX_UV_SETS) * 8);
         }
-        for (std::uint16_t i : corners) {
+        for (std::uint32_t i : corners) {
             raw.put(mesh.vertices[i].color);
         }
         raw.putAs<std::int32_t>(sectionOf[t], 0, 0, mesh.uvSets);    // material, fragment, smoothing, UV sets
         raw.zeros(2 * 36);    // tangents: worked out by UDK
-        for (std::uint16_t i : corners) {
+        for (std::uint32_t i : corners) {
             putVec(raw, unpack(mesh.vertices[i].normal));
         }
         raw.putAs<std::int32_t>(0, 1);    // the normals are explicit
@@ -527,9 +543,9 @@ void writeMesh(Output::Export& e, const Bounds& bounds, const Mesh& mesh, std::i
         const Mesh::Section& section = mesh.sections[k];
         std::int32_t low = INT32_MAX, high = 0;
         for (std::size_t t = first; t < first + section.triangles; ++t) {
-            for (std::int32_t i : mesh.triangles[t]) {
-                low = std::min(low, i);
-                high = std::max(high, i);
+            for (std::uint32_t i : mesh.triangles[t]) {
+                low = std::min(low, static_cast<std::int32_t>(i));
+                high = std::max(high, static_cast<std::int32_t>(i));
             }
         }
         const auto start = static_cast<std::int32_t>(3 * first), count = static_cast<std::int32_t>(section.triangles);
@@ -555,7 +571,7 @@ void writeMesh(Output::Export& e, const Bounds& bounds, const Mesh& mesh, std::i
                 putVec(w, v.uv[k]);
             }
             else {
-                w.put(half(v.uv[k][0]), half(v.uv[k][1]));
+                w.put(toHalf(v.uv[k][0]), toHalf(v.uv[k][1]));
             }
         }
     }
@@ -570,8 +586,8 @@ void writeMesh(Output::Export& e, const Bounds& bounds, const Mesh& mesh, std::i
     }
     w.put(vertices);
 
-    std::vector<std::uint16_t> indices, wires, adjacency;
-    std::vector<std::pair<std::uint16_t, std::uint16_t>> edges;
+    std::vector<std::uint32_t> indices, wires, adjacency;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> edges;
     for (const Triangle& t : mesh.triangles) {
         indices.insert(indices.end(), t.begin(), t.end());
         for (std::size_t k = 0; k < 3; ++k) {

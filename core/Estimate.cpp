@@ -79,6 +79,7 @@ private:
 struct SkippedProperties {
     std::string format, cache;    // of a texture
     std::size_t movie = 0;    // the size of a Flash movie, which is left out
+    bool hasVertexColors = false;    // of a skeletal mesh
 };
 
 // Behind the properties. They have their size, so it does not take any declarations
@@ -101,7 +102,8 @@ SkippedProperties skipProperties(const Package& package, const Object& object, R
             r.skip(8);
         }
         if (type == "BoolProperty") {
-            r.skip(1);
+            const bool isOn = r.get<std::uint8_t>();
+            out.hasVertexColors |= isOn && name.text == "bHasVertexColors";
             continue;
         }
         const std::size_t next = r.pos() + static_cast<std::size_t>(size);
@@ -142,7 +144,27 @@ bool isTexture(const std::string& cls) {
         && cls.find("RenderTarget") == std::string::npos && cls.find("ScriptedTexture") == std::string::npos;
 }
 
+std::size_t skeletalMeshSize(const PackageContent::MeshSize& mesh, const Options& options) {
+    const auto size = [&](std::size_t vertices, std::size_t triangles, std::size_t sections) {
+        return maxSkeletalMeshSize(vertices, triangles, sections, mesh.bones, mesh.materials, mesh.uvSets, mesh.fullPrecision, mesh.hasColors);
+    };
+    if (options.maxVertices == NO_FACES) {
+        return size(0, 0, 0);
+    }
+    const std::size_t slices = std::max({ mesh.sections, mesh.materials, std::size_t(1) });
+    const std::size_t box = maxSkeletalMeshSize(24 * slices, 12 * slices, slices, mesh.bones, mesh.materials, 2, false, false);
+    if (options.maxVertices == BOXES) {
+        return box;
+    }
+    const auto limit = static_cast<std::size_t>(options.maxVertices);
+    return std::max(box, mesh.vertices <= limit ? size(mesh.drawnVertices, mesh.triangles, mesh.sections)
+                                                : size(limit, std::min(mesh.triangles, 2 * limit), mesh.sections));
+}
+
 std::size_t meshSize(const PackageContent::MeshSize& mesh, const Options& options) {
+    if (mesh.bones) {
+        return skeletalMeshSize(mesh, options);
+    }
     const std::size_t box = maxMeshSize(24 * std::max<std::size_t>(mesh.sections, 1), 12 * std::max<std::size_t>(mesh.sections, 1),
         std::max<std::size_t>(mesh.sections, 1), 2, false, false);
     const auto geometry = [&](std::size_t vertices, std::size_t triangles) {
@@ -207,14 +229,24 @@ PackageContent inspect(const std::filesystem::path& path) {
             continue;
         }
         out.rest += EXPORT_SIZE + OBJECT_EXTRA;
-        if (o.className == "StaticMesh") {
+        if (o.className == "StaticMesh" || o.className == "SkeletalMesh") {
             PackageContent::MeshSize mesh;
             try {
                 Reader r = file.reader(o);
-                skipProperties(package, o, r);
-                mesh.properties = r.pos() - o.offset + PROPERTY_SIZE;
+                const SkippedProperties found = skipProperties(package, o, r);
+                mesh.properties = r.pos() - o.offset + 2 * PROPERTY_SIZE;
                 std::string ignored;
-                const Mesh source = readMesh(package, r, ignored, true).mesh;
+                Mesh source;
+                if (o.className == "SkeletalMesh") {
+                    SkeletalMesh skeletal = readSkeletalMesh(package, r, found.hasVertexColors, ignored, true);
+                    mesh.bones = skeletal.bones.size();
+                    mesh.materials = skeletal.materials.size();
+                    mesh.drawnVertices = skeletal.drawnVertices;
+                    source = std::move(skeletal.mesh);
+                }
+                else {
+                    source = readMesh(package, r, ignored, true).mesh;
+                }
                 mesh.vertices = source.vertices.size();
                 mesh.triangles = source.triangles.size();
                 mesh.sections = source.sections.size();
