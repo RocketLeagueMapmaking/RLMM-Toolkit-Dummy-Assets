@@ -1,83 +1,90 @@
-# Example Plugin
+# Dummy Assets
 
-A starting point for plugins for [RLMM Toolkit](https://github.com/RocketLeagueMapmaking/RLMM-Toolkit).
-It does nothing useful, but it has short examples of things that plugins often need:
+A plugin for [RLMM Toolkit](https://github.com/RocketLeagueMapmaking/RLMM-Toolkit) that generates Rocket League Dummy
+Assets for UDK: small packages containing the game's meshes, materials, textures and particle systems by name, with
+placeholder meshes and reduced textures.
 
-- a button
-- a setting that is remembered
-- choosing a file
-- the path of Rocket League, which users set on the toolkit's Home tab
-- work in the background
-- icons on buttons
-- writing to the log
+## Requirements
 
-They are all in `ExamplePluginWidget.cpp`. `PluginManifest.hpp` has the plugin's name, author and so on, and
-`ExamplePlugin.cpp` is what the toolkit loads.
+- The packages to generate Dummy Assets from, decrypted and decompressed, for example with
+  [RLUPKTool](https://github.com/RocketLeagueMapmaking/RLMM-Toolkit-RLUPKTool). This plugin contains no decryption.
+- The six Core UPKs `AkAudio`, `Core`, `Engine`, `GFxUI`, `ProjectX` and `TAGame`, also decrypted and decompressed. Packages
+  do not contain the types of array elements, so the generator reads them from the class declarations in the Core UPKs.
 
-## Create your repository
+## Usage
 
-1. Click **Use this template** at the top of this page on GitHub, then **Create a new repository**.
-2. Choose an owner, and give the repository the name of your plugin.
-3. Make it public. The toolkit cannot see the releases of private repositories.
-4. Click **Create repository from template**, and clone your new repository:
+1. Select the folder containing the Core UPKs. By default, it is the folder used by the Dummy Classes plugin or the output
+   folder of RLUPKTool. The icon of each package shows whether it is ready.
+2. Select the folder containing the packages, and check those to generate Dummy Assets from.
+3. Select the output folder, then click **Generate**.
 
-   ```bash
-   git clone https://github.com/your-name/your-plugin
-   ```
+The generated packages have the names of the original packages without `_decrypted`, because UDK identifies packages by file
+name. Existing Dummy Assets are replaced. The game's own packages are never overwritten.
 
-## Make it yours
+### Generated assets
 
-1. Rename everything. In Git Bash, with your plugin's name in the first line (letters and digits only):
+All assets retain their name, path, class and settings, so that references in a map match the game's assets.
 
-   ```bash
-   NAME=MyPlugin
-   git ls-files | grep ExamplePlugin | while read -r f; do git mv "$f" "${f//ExamplePlugin/$NAME}"; done
-   git grep -l ExamplePlugin | xargs sed -b -i "s/ExamplePlugin/$NAME/g"
-   ```
-
-2. Fill in `include/PluginManifest.hpp`. The version is not up to you: the build takes it from the release's tag.
-3. Replace the examples and this file.
-
-Do not change `RLMMInterface.hpp`. It has to match the one in RLMM Toolkit.
-
-## How the toolkit runs a plugin
-
-| Step | What the plugin does |
+| Asset | Content |
 |---|---|
-| The plugin is created | Nothing yet, because the toolkit may still turn it away |
-| `manifest()` | Returns what is in `PluginManifest.hpp`. The toolkit disables plugins with the ID of another one, and those that need a newer toolkit |
-| `start()` | Creates the content of its tab |
-| `tabOpened()` | Optional: looks for changes, every time the user opens the tab |
-| `stop()` | Ends its threads and deletes the content of its tab, before it is uninstalled or reloaded, or the toolkit closes |
+| Meshes | A box with the original bounds and material slots, without collision. UDK saves the collision of meshes in maps, where a box could replace the original shape in the game |
+| Textures | The largest version in the package up to **Maximum texture size**. The game stores larger versions in `.tfc` files, so most textures have 64 pixels. Textures stored only in full size are downscaled |
+| Materials | All settings and parameters. The game's packages do not contain the other nodes, so the most suitable texture is displayed instead, or a color |
+| Material instances | All parameters except static switches |
+| Particle systems, archetypes, sound cues and other objects | Copied |
 
-All of them are called on the UI thread, so anything slow in them freezes the toolkit.
+Level contents, lightmaps, skeletal meshes, animations, fonts, prefabs and material functions are removed. References to
+removed objects are set to None.
 
-## Look
+The node `DummyParameters` connects all parameters of a material to an unused input. UDK's material instance editor only
+lists connected parameters.
 
-The toolkit styles the standard Qt widgets of all plugins, so yours looks right without any work:
+### Report
 
-- Put related widgets in a `QGroupBox`. It becomes a card with a title.
-- Call `setDefault(true)` on the main button to make it green.
-- Use the toolkit's [icons](https://oclero.github.io/qlementine-icons) with `toolkitIcon("action/trash")`
-  from `ExamplePluginWidget.cpp`. They get the right color in both themes, and need no files in your plugin.
-- Leave out colors and style sheets. They replace the toolkit's look instead of adding to it.
+`report.txt` in the output folder lists the removed objects of each package with the reason, and everything that could not
+be read. Read errors usually indicate that a game update has changed the package format.
 
-## Log
+## Code
 
-The toolkit has one log for itself and all plugins, which **File > View Log** shows while it is written.
-Use Qt's own logging with a category for your plugin, from any thread. There is nothing to set up:
+- `core` contains all package functionality. It does not depend on Qt and can be used by other tools:
 
-```cpp
-Q_LOGGING_CATEGORY(pluginLog, PluginManifest::ID)
+  ```cmake
+  add_subdirectory(core)
+  target_link_libraries(MyTool PRIVATE DummyAssetsCore)
+  ```
 
-qCInfo(pluginLog) << "Imported" << count << "meshes";
-qCWarning(pluginLog) << "Skipped a mesh without materials:" << name;
-```
+  | File | Purpose |
+  |---|---|
+  | `Generator` | Generates and saves packages, and writes the report |
+  | `Converter` | Determines which objects are kept, and rebuilds them |
+  | `BoxMesh` | Placeholder meshes |
+  | `Image` | Downscales textures: DXT1, DXT3, DXT5, BC5, A8R8G8B8, G8 and V8U8 |
+  | `Package` | Package tables: names, imports, exports |
+  | `PackageCheck` | Detects encrypted and compressed packages |
+  | `Schema` | Class and struct declarations of the Core UPKs |
+  | `Properties` | Property values of an object |
+  | `Output` | Writes packages in UDK's format |
+  | `Bytes` | Binary reading and writing, zlib decompression |
 
-Log events and errors, not every step. `qCDebug` is for those: it is not in the log, but you see it in
-the debugger.
+  To support another class with binary data, add it to `rebuilds()` and `writeContent()` in `Converter.cpp`.
 
-The log is `%LOCALAPPDATA%\RLMMToolkit\output.log`, and `output_prev.log` is the one of the previous session.
+- `src/DummyAssetsWidget.cpp`: the tab.
+- `src/CorePackages.cpp`: finds and checks the Core UPKs.
+- `src/DummyAssets.cpp`: the plugin interface loaded by the toolkit.
+- `include/PluginManifest.hpp`: the plugin's name, author and other metadata. The version is set by the build from the
+  release tag.
+- `tests`: runs the generator from the command line, and compares its packages with the originals. `check_output.py` does
+  not use the generator's code. The scripts require Python 3.12.
+
+  ```
+  cmake -S tests -B build/tests
+  cmake --build build/tests --config Release
+
+  generate <folder with the Core UPKs> <output folder> <packages>...
+  python tests/check_output.py <original> <generated>
+  ```
+
+`RLMMInterface.hpp` must not be modified. It must match the version in RLMM Toolkit.
 
 ## Build
 

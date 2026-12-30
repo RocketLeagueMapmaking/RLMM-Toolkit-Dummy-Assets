@@ -1,0 +1,55 @@
+#pragma once
+
+#include "Converter.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace dummyassets {
+
+// The game's packages that declare the classes of assets. They are needed to read all other packages, because
+// the type of a variable is only known from its class.
+const std::vector<std::string>& corePackages();
+
+// The files of those in a folder, in the same order. A path is empty if the package is not there. Their names
+// can end in _decrypted, and such files are preferred.
+std::vector<std::filesystem::path> findCorePackages(const std::filesystem::path& folder);
+
+// Whether a package only has scripts, so that there are no assets to generate from it
+bool isScriptPackage(const std::string& title);
+
+struct GeneratedPackage {
+    std::string title;    // The name of the file, without extension
+    Bytes data;           // Empty if the package has no assets
+    Report report;
+    std::uintmax_t sizeBefore = 0;
+
+    std::size_t objectCount() const;
+};
+
+// Only for one thread at a time, because the declarations are read when they are needed.
+class Generator {
+public:
+    // Compiled scripts of a UDK work as well as the game's packages. Throws a PackageError if one cannot be read.
+    explicit Generator(const std::vector<std::filesystem::path>& scripts);
+
+    // Declarations that could not be read
+    const std::vector<std::string>& failures() const { return mFailures; }
+
+    // Does not write anything to the disk. Throws a PackageError if the package cannot be read.
+    GeneratedPackage generate(const std::filesystem::path& package, const Options& options);
+
+private:
+    Schema mSchema;
+    std::vector<std::string> mFailures;
+};
+
+// Replaces an older one, but never a package of the game. Throws a PackageError if it cannot be saved.
+void save(const GeneratedPackage& package, const std::filesystem::path& folder);
+
+// What was removed and why, and what could not be read. For report.txt
+std::string describe(const GeneratedPackage& package);
+
+}
