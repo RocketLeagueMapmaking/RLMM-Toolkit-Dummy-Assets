@@ -132,6 +132,9 @@ be read. Read errors usually indicate that a game update has changed the package
   To support another class with binary data, add it to `rebuilds()` and `writeContent()` in `Converter.cpp`.
 
 - `src/DummyAssetsWidget.cpp`: the tab.
+- `src/AssetGeneration.cpp`: generates packages in the background, without widgets.
+- `src/PackageFiles.cpp`: finds the game's packages and textures.
+- `src/Qualities.cpp`: the quality presets.
 - `external/meshoptimizer`: a submodule. Its license is in `LICENSES.txt`, which is part of the release.
 - `src/PackageCategories.cpp`: the categories of the filter, which are the same as in RLUPKTool, and the folders of the
   maps.

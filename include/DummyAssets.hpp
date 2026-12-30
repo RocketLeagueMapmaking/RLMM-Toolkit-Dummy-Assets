@@ -7,6 +7,7 @@
 
 #include "RLMMInterface.hpp"
 
+class AssetGeneration;
 class DummyAssetsWidget;
 
 // What RLMM Toolkit loads. RLMMInterface.hpp explains when it calls what.
@@ -25,5 +26,7 @@ public:
     void stop() override;
 
 private:
-    std::unique_ptr<DummyAssetsWidget> mWidget;    // Only exists between start() and stop()
+    // These only exist between start() and stop(). The widget uses the generation.
+    std::unique_ptr<AssetGeneration> mGeneration;
+    std::unique_ptr<DummyAssetsWidget> mWidget;
 };

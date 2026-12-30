@@ -1,5 +1,6 @@
 #include "DummyAssets.hpp"
 
+#include "AssetGeneration.hpp"
 #include "DummyAssetsWidget.hpp"
 #include "PluginManifest.hpp"
 
@@ -21,7 +22,8 @@ QVariantMap DummyAssets::manifest() const {
 }
 
 QWidget* DummyAssets::start() {
-    mWidget = std::make_unique<DummyAssetsWidget>();
+    mGeneration = std::make_unique<AssetGeneration>();
+    mWidget = std::make_unique<DummyAssetsWidget>(*mGeneration);
     return mWidget.get();
 }
 
@@ -31,4 +33,5 @@ void DummyAssets::tabOpened() {
 
 void DummyAssets::stop() {
     mWidget.reset();
+    mGeneration.reset();    // Waits for its thread
 }

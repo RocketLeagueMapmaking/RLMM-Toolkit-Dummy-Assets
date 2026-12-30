@@ -18,23 +18,22 @@
 #include <memory>
 #include <vector>
 
+#include "AssetGeneration.hpp"
 #include "Estimate.hpp"
 
-// The content of the plugin's tab: choose packages, and generate dummy assets from them in the background.
+// The content of the plugin's tab: choose packages, and generate dummy assets from them. AssetGeneration does the work.
+// Other plugins can use the same one, so what it reports is not always about the packages in the tab.
 class DummyAssetsWidget : public QWidget {
     Q_OBJECT
 public:
-    explicit DummyAssetsWidget(QWidget* parent = nullptr);
+    explicit DummyAssetsWidget(AssetGeneration& generation, QWidget* parent = nullptr);
     ~DummyAssetsWidget();
 
     // Looks for what has changed outside of the plugin. Called every time that the tab is opened
     void refresh();
 
 signals:
-    // From the worker. The index is the position in mRunning
-    void packageStarted(int index);
-    void packageFinished(int index, const QString& result);
-    void packagesInspected(int count, int total);
+    void packagesInspected(int count, int total);    // From the thread
 
 private:
     QGroupBox* createPackagesBox();
@@ -43,7 +42,6 @@ private:
     QHBoxLayout* createQualityRow();
 
     void findDeclarations();
-    void findTextureCaches();
 
     void listPackages();
     void applyFilter();
@@ -51,11 +49,13 @@ private:
     QList<QTreeWidgetItem*> checkedPackages() const;
 
     void onGenerateClicked();
-    void onPackageStarted(int index);
+    void onGenerationStarted(int count);
+    void onPackageStarted(int index, const QString& title);
     void onPackageFinished(int index, const QString& result);
-    void onGenerationFinished(const QString& result);
+    void onGenerationFinished(const QString& summary);
 
     void selectQuality(int index);
+    bool isCustomQuality() const;
     dummyassets::Options options() const;
 
     void updateEstimate();
@@ -80,7 +80,7 @@ private:
     QLineEdit mOutputEdit;
     QPushButton mOutputButton;
     QList<QPushButton*> mQualityButtons;
-    int mQuality = -1;    // The position in QUALITIES
+    int mQuality = -1;    // The position in qualities()
     QComboBox mMaxVertices;
     QComboBox mMaxTexture;
     QPushButton mGenerateButton;
@@ -90,8 +90,8 @@ private:
     QLabel mEstimate;
 
     // Work in the background
-    std::unique_ptr<QThread> mWorker;
-    QList<QTreeWidgetItem*> mRunning;    // The packages that are generated. Empty when nothing runs
+    AssetGeneration& mGeneration;
+    QList<QTreeWidgetItem*> mRunning;    // The packages given to mGeneration, in the same order. Empty for other plugins
     QString mSummary;                    // What came out of the last run
 
     // The contents of packages for the estimated size, by path. They stay the same until the file changes
