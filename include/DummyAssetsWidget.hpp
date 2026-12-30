@@ -11,10 +11,9 @@
 #include <QTreeWidget>
 #include <QWidget>
 
+#include <filesystem>
 #include <memory>
-
-#include "CorePackages.hpp"
-#include "icons.hpp"
+#include <vector>
 
 // The content of the plugin's tab: choose packages, and generate dummy assets from them in the background.
 class DummyAssetsWidget : public QWidget {
@@ -32,11 +31,10 @@ signals:
     void packageFinished(int index, const QString& result);
 
 private:
-    QGroupBox* createCoreBox();
     QGroupBox* createPackagesBox();
     QGroupBox* createOutputBox();
 
-    void updateCorePackages();
+    void findDeclarations();
 
     void listPackages();
     void applyFilter();
@@ -50,13 +48,6 @@ private:
 
     void updateState();
 
-    // Core UPKs
-    CorePackages mCorePackages;
-    QLineEdit mCoreEdit;
-    QPushButton mCoreButton;
-    QList<IconLabel*> mCoreIcons;    // In the order of the packages
-    QList<QLabel*> mCoreLabels;
-
     // Packages
     QLineEdit mFolderEdit;
     QPushButton mFolderButton;
@@ -64,6 +55,7 @@ private:
     QPushButton mCheckButton;
     QPushButton mUncheckButton;
     QTreeWidget mPackages;
+    std::vector<std::filesystem::path> mDeclarations;    // The Core UPKs. Empty if they were not found
 
     // Output
     QLineEdit mOutputEdit;

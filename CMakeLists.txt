@@ -15,13 +15,11 @@ set(CMAKE_AUTOMOC ON)
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 
 add_library(DummyAssets MODULE
-    include/CorePackages.hpp
     include/DummyAssets.hpp
     include/DummyAssetsWidget.hpp
     include/icons.hpp
     include/PluginManifest.hpp
     include/RLMMInterface.hpp
-    src/CorePackages.cpp
     src/DummyAssets.cpp
     src/DummyAssetsWidget.cpp
     src/icons.cpp

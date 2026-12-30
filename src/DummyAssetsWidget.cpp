@@ -14,6 +14,7 @@
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <exception>
 #include <filesystem>
 #include <initializer_list>
@@ -21,6 +22,8 @@
 #include <vector>
 
 #include "Generator.hpp"
+#include "icons.hpp"
+#include "PackageCheck.hpp"
 #include "PluginManifest.hpp"
 
 namespace {
@@ -49,7 +52,7 @@ QString decryptedPackagesFolder() {
     return QSettings("RLMM", "RLUPKTool").value("output").toString();
 }
 
-// The Core UPKs that the Dummy Classes plugin uses, or an empty string if it was never used
+// Where the Dummy Classes plugin has its Core UPKs, or an empty string if it was never used
 QString dummyClassesFolder() {
     return QSettings("RLMM", "DummyClasses").value("packages").toString();
 }
@@ -67,21 +70,16 @@ QHBoxLayout* createFolderRow(QLineEdit& edit, QPushButton& button) {
     return row;
 }
 
-// The icon and the tooltip for a package
-std::pair<QString, QString> describe(CorePackages::State state) {
-    switch (state) {
-    case CorePackages::State::Ready:
-        return { "shape/check-tick", "Ready" };
-    case CorePackages::State::Encrypted:
-        return { "action/lock", "Encrypted" };
-    case CorePackages::State::Compressed:
-        return { "misc/warning", "Compressed" };
-    case CorePackages::State::Damaged:
-        return { "misc/warning", "Invalid" };
-    case CorePackages::State::Missing:
-        break;
+// The Core UPKs in a folder, or nothing if they are not all decrypted and decompressed
+std::vector<std::filesystem::path> findReadyCorePackages(const QString& folder) {
+    if (folder.isEmpty()) {
+        return {};    // That would be the current folder
     }
-    return { "action/close", "Missing" };
+    const std::vector<std::filesystem::path> paths = dummyassets::findCorePackages(QFileInfo(folder).filesystemFilePath());
+    const bool isReady = std::all_of(paths.begin(), paths.end(), [](const std::filesystem::path& path) {
+        return !path.empty() && dummyassets::checkPackage(path) == dummyassets::PackageState::Ready;
+        });
+    return isReady ? paths : std::vector<std::filesystem::path>();
 }
 
 QString sentence(QString text) {
@@ -115,7 +113,6 @@ DummyAssetsWidget::DummyAssetsWidget(QWidget* parent) :
     QWidget(parent)
 {
     auto* layout = new QVBoxLayout(this);
-    layout->addWidget(createCoreBox());
     layout->addWidget(createPackagesBox(), 1);
     layout->addWidget(createOutputBox());
 
@@ -139,65 +136,9 @@ void DummyAssetsWidget::refresh() {
         return;
     }
 
-    updateCorePackages();
     listPackages();
+    findDeclarations();
     updateState();
-}
-
-// ---------- Core UPKs ----------
-
-QGroupBox* DummyAssetsWidget::createCoreBox() {
-    mCoreEdit.setPlaceholderText("Folder containing the decrypted and decompressed Core UPKs");
-    mCoreEdit.setText(settings().value("corePackages").toString());
-    connect(&mCoreEdit, &QLineEdit::editingFinished, this, [this]() {
-        settings().setValue("corePackages", mCoreEdit.text());
-        refresh();
-        });
-    connect(&mCoreButton, &QPushButton::clicked, this, [this]() {
-        const QString folder = QFileDialog::getExistingDirectory(this, "Select Core UPK Folder", mCoreEdit.text());
-        if (!folder.isEmpty()) {
-            mCoreEdit.setText(QDir::toNativeSeparators(folder));
-            settings().setValue("corePackages", mCoreEdit.text());
-            refresh();
-        }
-        });
-
-    auto* packages = new QHBoxLayout();
-    for (int i = 0; i < int(dummyassets::corePackages().size()); ++i) {
-        auto* icon = new IconLabel(describe(CorePackages::State::Missing).first);
-        auto* label = new QLabel(QString::fromStdString(dummyassets::corePackages()[i]));
-        auto* package = new QHBoxLayout();
-        package->addWidget(icon);
-        package->addWidget(label, 1);
-        packages->addLayout(package, 1);
-        mCoreIcons.append(icon);
-        mCoreLabels.append(label);
-    }
-
-    auto* box = new QGroupBox("Core UPKs");
-    auto* layout = new QVBoxLayout(box);
-    layout->addLayout(createFolderRow(mCoreEdit, mCoreButton));
-    layout->addLayout(packages);
-    return box;
-}
-
-// Shows which of the packages are there, and if they are decrypted and decompressed.
-void DummyAssetsWidget::updateCorePackages() {
-    for (const QString& folder : { dummyClassesFolder(), decryptedPackagesFolder() }) {
-        if (mCoreEdit.text().isEmpty()) {
-            mCoreEdit.setText(folder);
-        }
-    }
-    mCorePackages.scan(mCoreEdit.text());
-    for (int i = 0; i < mCorePackages.packages().size(); ++i) {
-        const CorePackages::Package& package = mCorePackages.packages()[i];
-        const auto [icon, text] = describe(package.state);
-        const QString path = QDir::toNativeSeparators(QString::fromStdWString(package.path.wstring()));
-        const QString tip = path.isEmpty() ? text : text + "\n" + path;
-        mCoreIcons[i]->setIcon(icon);
-        mCoreIcons[i]->setToolTip(tip);
-        mCoreLabels[i]->setToolTip(tip);
-    }
 }
 
 // ---------- packages ----------
@@ -250,6 +191,18 @@ QGroupBox* DummyAssetsWidget::createPackagesBox() {
     layout->addLayout(filter);
     layout->addWidget(&mPackages, 1);
     return box;
+}
+
+// Packages do not contain the types of their arrays, so the generator needs the game's class declarations. They are
+// in the Core UPKs, which are usually decrypted already.
+void DummyAssetsWidget::findDeclarations() {
+    mDeclarations.clear();
+    for (const QString& folder : { mFolderEdit.text(), decryptedPackagesFolder(), dummyClassesFolder() }) {
+        mDeclarations = findReadyCorePackages(folder);
+        if (!mDeclarations.empty()) {
+            return;
+        }
+    }
 }
 
 // Packages that were already listed stay checked and keep their results.
@@ -402,20 +355,22 @@ void DummyAssetsWidget::onGenerateClicked() {
     mProgress.setRange(0, int(files.size()));
     mProgress.setValue(0);
     updateState();
-    mStatus.setText("Reading Core UPKs...");
+    mStatus.setText("Reading class declarations...");
 
     if (mWorker) {
         mWorker->wait();    // It can need a moment after its last signal
     }
-    const std::vector<std::filesystem::path> scripts = mCorePackages.paths();
+    const std::vector<std::filesystem::path> declarations = mDeclarations;
     const QString output = mOutputEdit.text();
     dummyassets::Options options;
     options.maxTexture = mTextureSize.currentData().toInt();
     auto result = std::make_shared<QString>();
     // Must not touch widgets
-    mWorker.reset(QThread::create([this, scripts, files, output, options, result]() {
+    mWorker.reset(QThread::create([this, declarations, files, output, options, result]() {
         try {
-            dummyassets::Generator generator(scripts);
+            dummyassets::Generator generator(declarations);
+            qCInfo(pluginLog).noquote() << "Class declarations read from"
+                << QDir::toNativeSeparators(QString::fromStdWString(declarations.front().parent_path().wstring()));
             for (const std::string& failure : generator.failures()) {
                 qCWarning(pluginLog).noquote() << "Failed to read:" << QString::fromStdString(failure);
             }
@@ -460,7 +415,7 @@ void DummyAssetsWidget::onGenerateClicked() {
             }
         }
         catch (const std::exception& e) {
-            *result = "Failed to read the Core UPKs: " + QString::fromUtf8(e.what());
+            *result = "Failed to read the class declarations: " + QString::fromUtf8(e.what());
             qCWarning(pluginLog).noquote() << *result;
         }
         }));
@@ -494,8 +449,8 @@ void DummyAssetsWidget::onGenerationFinished(const QString& result) {
 // Enables what can be used, and says what is missing.
 void DummyAssetsWidget::updateState() {
     const bool running = !mRunning.isEmpty();
-    for (QWidget* widget : std::initializer_list<QWidget*>{ &mCoreEdit, &mCoreButton, &mFolderEdit, &mFolderButton, &mCheckButton,
-        &mUncheckButton, &mOutputEdit, &mOutputButton, &mTextureSize }) {
+    for (QWidget* widget : std::initializer_list<QWidget*>{ &mFolderEdit, &mFolderButton, &mCheckButton, &mUncheckButton,
+        &mOutputEdit, &mOutputButton, &mTextureSize }) {
         widget->setEnabled(!running);
     }
     mCancelButton.setEnabled(running);
@@ -506,11 +461,11 @@ void DummyAssetsWidget::updateState() {
 
     const int count = int(checkedPackages().size());
     QString missing;
-    if (!mCorePackages.isReady()) {
-        missing = "Decrypted and decompressed Core UPKs are required";
-    }
-    else if (mPackages.topLevelItemCount() == 0) {
+    if (mPackages.topLevelItemCount() == 0) {
         missing = "Select a folder containing packages";
+    }
+    else if (mDeclarations.empty()) {
+        missing = "Class declarations not found. Decrypt the packages in the Core category of RLUPKTool";
     }
     else if (count == 0) {
         missing = "Check the packages to generate Dummy Assets from";

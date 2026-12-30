@@ -8,14 +8,15 @@ placeholder meshes and reduced textures.
 
 - The packages to generate Dummy Assets from, decrypted and decompressed, for example with
   [RLUPKTool](https://github.com/RocketLeagueMapmaking/RLMM-Toolkit-RLUPKTool). This plugin contains no decryption.
-- The six Core UPKs `AkAudio`, `Core`, `Engine`, `GFxUI`, `ProjectX` and `TAGame`, also decrypted and decompressed. Packages
-  do not contain the types of array elements, so the generator reads them from the class declarations in the Core UPKs.
+- The six Core UPKs `AkAudio`, `Core`, `Engine`, `GFxUI`, `ProjectX` and `TAGame`, also decrypted and decompressed. No
+  Dummy Assets are generated from them. Packages do not contain the types of array elements, so the generator reads them
+  from the class declarations in the Core UPKs. The plugin finds the Core UPKs in the selected folder, the output folder of
+  RLUPKTool or the folder used by the Dummy Classes plugin, in this order.
 
 ## Usage
 
-1. Select the folder containing the Core UPKs. By default, it is the folder used by the Dummy Classes plugin or the output
-   folder of RLUPKTool. The icon of each package shows whether it is ready.
-2. Select the folder containing the packages, and check those to generate Dummy Assets from.
+1. Select the folder containing the packages. By default, it is the output folder of RLUPKTool.
+2. Check the packages to generate Dummy Assets from.
 3. Select the output folder, then click **Generate**.
 
 The generated packages have the names of the original packages without `_decrypted`, because UDK identifies packages by file
@@ -69,7 +70,6 @@ be read. Read errors usually indicate that a game update has changed the package
   To support another class with binary data, add it to `rebuilds()` and `writeContent()` in `Converter.cpp`.
 
 - `src/DummyAssetsWidget.cpp`: the tab.
-- `src/CorePackages.cpp`: finds and checks the Core UPKs.
 - `src/DummyAssets.cpp`: the plugin interface loaded by the toolkit.
 - `include/PluginManifest.hpp`: the plugin's name, author and other metadata. The version is set by the build from the
   release tag.

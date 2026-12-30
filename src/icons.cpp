@@ -17,11 +17,6 @@ IconLabel::IconLabel(const QString& name, QWidget* parent) :
     setFixedSize(16, 16);
 }
 
-void IconLabel::setIcon(const QString& name) {
-    mIcon = toolkitIcon(name);
-    update();
-}
-
 void IconLabel::paintEvent(QPaintEvent*) {
     QPixmap pixmap = mIcon.pixmap(size(), devicePixelRatioF());
     if (pixmap.isNull()) {
