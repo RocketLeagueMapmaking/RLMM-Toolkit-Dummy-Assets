@@ -353,6 +353,11 @@ std::size_t imageSize(const std::string& format, int width, int height) {
     return static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * static_cast<std::size_t>(f->size);
 }
 
+bool isBlockFormat(const std::string& format) {
+    const Format* f = formatOf(format);
+    return f && f->blocks;
+}
+
 Image scaleDown(const std::string& format, int width, int height, View data, int limit) {
     if (data.size() < imageSize(format, width, height)) {
         throw PackageError("the picture is smaller than its size says");
@@ -361,11 +366,15 @@ Image scaleDown(const std::string& format, int width, int height, View data, int
     while (std::max(pixels.width, pixels.height) > limit) {
         pixels = halve(pixels);
     }
+    if (isBlockFormat(format) && std::min(pixels.width, pixels.height) < BLOCK_SIZE) {
+        return encode("PF_A8R8G8B8", pixels);
+    }
     return encode(format == "PF_DXT3" ? "PF_DXT5" : format, pixels);
 }
 
-Image plainImage(bool normal) {
-    return encode("PF_DXT1", { 4, 4, std::vector<Pixel>(16, normal ? Pixel { 128, 128, 255, 255 } : Pixel { 128, 128, 128, 255 }) });
+Image plainImage(bool normal, int limit) {
+    const int side = std::min(limit, BLOCK_SIZE);
+    return encode(side < BLOCK_SIZE ? "PF_A8R8G8B8" : "PF_DXT1", { side, side, std::vector<Pixel>(static_cast<std::size_t>(side * side), normal ? Pixel { 128, 128, 255, 255 } : Pixel { 128, 128, 128, 255 }) });
 }
 
 }

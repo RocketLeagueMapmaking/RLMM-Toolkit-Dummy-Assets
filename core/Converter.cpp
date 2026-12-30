@@ -1,11 +1,10 @@
 #include "Converter.hpp"
 
 #include <algorithm>
-#include <cmath>
-#include <optional>
+#include <deque>
 
+#include "Assets.hpp"
 #include "Image.hpp"
-#include "BoxMesh.hpp"
 #include "Output.hpp"
 
 namespace dummyassets {
@@ -44,60 +43,9 @@ constexpr const char* PARAMETERS[] = { "MaterialExpressionScalarParameter", "Mat
     "MaterialExpressionTextureSampleParameter", "MaterialExpressionFontSampleParameter", "MaterialExpressionStaticSwitchParameter",
     "MaterialExpressionStaticBoolParameter", "MaterialExpressionStaticComponentMaskParameter", "MaterialExpressionTextureObjectParameter" };
 
-struct Bulk {
-    std::uint32_t flags;
-    std::int32_t size;
-    View data;
-};    // no data if it is in another file or compressed
-
-// The header of bulk data. UDK has the file offset in it, Rocket League only if the data is in another file
-struct BulkLayout {
-    int offsetInline, offsetSeparate;
-};
-constexpr BulkLayout BULK_LAYOUTS[] = { { 0, 8 }, { 4, 4 }, { 8, 8 } };
-
-Bulk readBulk(Reader& r, const BulkLayout& layout) {
-    constexpr std::uint32_t SEPARATE = 1, COMPRESSED = 0x2 | 0x10 | 0x80;
-    Bulk b { r.u32(), 0, {} };
-    r.skip(4);
-    b.size = r.i32();
-    const bool separate = b.flags & SEPARATE;
-    const int offset = separate ? layout.offsetSeparate : layout.offsetInline;
-    if (!separate && offset) {
-        const std::int64_t at = offset == 8 ? r.get<std::int64_t>() : r.i32();
-        if (at != static_cast<std::int64_t>(r.pos())) {
-            throw PackageError("invalid bulk data offset");
-        }
-    }
-    else {
-        r.skip(offset);
-    }
-    if (separate) {
-        return b;
-    }
-    const View data = r.take(b.size);
-    if (!(b.flags & COMPRESSED)) {
-        b.data = data;
-    }
-    return b;
-}
-
-// Tries each layout, and takes the first in which everything fits
-template <class Read>
-auto withLayouts(const Reader& start, Read read) {
-    std::string firstError;
-    for (const BulkLayout& layout : BULK_LAYOUTS) {
-        Reader r = start;
-        try {
-            return read(r, layout);
-        }
-        catch (const PackageError& e) {
-            if (firstError.empty()) {
-                firstError = e.what();
-            }
-        }
-    }
-    throw PackageError(firstError);
+bool isScriptClass(const std::string& cls) {
+    return kindOf(cls) != Kind::Unknown || cls == "Function" || cls == "ScriptStruct" || cls == "Enum" || cls == "Const" || cls == "State"
+        || cls == "TextBuffer" || cls == "MetaData";
 }
 
 class Converter {
@@ -107,6 +55,7 @@ public:
         mSchema(s),
         mOptions(o),
         mReport(r),
+        mCaches(o.textureCaches),
         mItems(p.exports.size()) {}
 
     Bytes run() {
@@ -179,9 +128,7 @@ private:
         if (!o.size) {
             return drop(i, "Empty objects");
         }
-        if (!cls || kindOf(o.className) != Kind::Unknown || o.className == "Function" || o.className == "ScriptStruct"
-            || o.className == "Enum" || o.className == "Const" || o.className == "State" || o.className == "TextBuffer"
-            || o.className == "MetaData") {
+        if (!cls || isScriptClass(o.className)) {
             return drop(i, "Script objects");
         }
         for (const Object* up = &o; up; up = mPackage.object(up->outer)) {
@@ -211,7 +158,9 @@ private:
             && std::none_of(std::begin(PARAMETERS), std::end(PARAMETERS), [&](const char* c) { return isA(i, c); })) {
             return drop(i, "Material nodes other than parameters");
         }
-        if (const Object* outer = mPackage.object(o.outer); outer && outer->index > 0 && outer->className == "StaticMesh") {
+        // UDK saves it in maps. There, the collision of another shape could replace the original one in the game
+        if (const Object* outer = mPackage.object(o.outer);
+            outer && outer->index > 0 && outer->className == "StaticMesh" && mOptions.maxVertices != UNLIMITED) {
             return drop(i, "Collision of placeholder meshes");
         }
         i.kept = true;
@@ -421,6 +370,11 @@ private:
             if (n == "Texture" && p.kind == Kind::Object && isA(i, "MaterialExpression")) {
                 return !alive(std::get<Reference>(p.value.data).index);
             }
+            // Without pixels, a cube map has to be one without faces
+            if (mOptions.maxTexture == NO_PIXELS && isA(i, "TextureCube")
+                && (n.starts_with("Face") || n == "SizeX" || n == "SizeY" || n == "NumMips" || n == "bIsCubemapValid")) {
+                return true;
+            }
             if (p.kind != Kind::Struct || p.tag.text != "ExpressionInput") {
                 return false;
             }
@@ -446,117 +400,87 @@ private:
     // ------------------------------------------------------------ meshes
 
     void writeMesh(Item& i, Output::Export& e) {
-        removeIf(i.properties, [](const Property& p) {
-            const std::string& n = p.name.text;
-            return n == "BodySetup" || n.starts_with("UseSimple") || n == "LODInfo" || n == "LightMapCoordinateIndex";
-        });
-        i.properties.push_back(makeInt("LightMapCoordinateIndex", 1));
-        writeProperties(i, e);
-
         Reader r = mPackage.reader(*i.object);
         r.seek(i.nativeAt);
-        const auto bounds = r.get<Bounds>();
+        std::string error;
+        MeshSource source = readMesh(mPackage, r, error);
         std::vector<std::int32_t> materials;
-        try {
-            materials = withLayouts(r, [&](Reader& at, const BulkLayout& layout) { return meshMaterials(at, layout); });
-        }
-        catch (const PackageError& error) {
-            problem(i, std::string("materials could not be read, one empty slot used instead: ") + error.what());
+        for (Mesh::Section& s : source.mesh.sections) {
+            s.material = resolve(s.material);
+            materials.push_back(s.material);
         }
         if (materials.empty()) {
             materials.push_back(0);
         }
-        writeBoxMesh(e, bounds, materials, guid(mPackage.path(*i.object, false)));
-    }
 
-    std::vector<std::int32_t> meshMaterials(Reader& r, const BulkLayout& layout) {
-        r.skip(4 + 24);    // simple collision, the box of the collision tree
-        for (int k = 0; k < 2; ++k) {
-            const std::int64_t size = r.i32();
-            r.skip(size * r.i32());
-        }    // its nodes and triangles
-        r.skip(5 * 4);
-        if (!r.count()) {
-            return {};    // levels of detail
-        }
-        readBulk(r, layout);
-        std::vector<std::int32_t> out;
-        const std::int32_t sections = r.count(41);
-        if (sections > 255) {
-            throw PackageError("too many sections");
-        }
-        for (std::int32_t s = 0; s < sections; ++s) {
-            const std::int32_t material = mPackage.reference(r);
-            if (const Object* m = mPackage.object(material);
-                m && !m->className.starts_with("Material") && m->className != "DecalMaterial") {
-                throw PackageError("invalid material reference");
+        Mesh mesh;
+        bool isOriginal = false;
+        if (mOptions.maxVertices > 0) {
+            if (!source.mesh.triangles.empty()) {
+                const bool fits = source.mesh.vertices.size() <= static_cast<std::size_t>(mOptions.maxVertices);
+                mesh = fits ? std::move(source.mesh) : simplify(source.mesh, static_cast<std::size_t>(mOptions.maxVertices));
+                isOriginal = !mesh.triangles.empty();
+                mReport.notes[!isOriginal ? "Meshes with too many materials for the vertex limit, replaced with boxes"
+                        : fits            ? "Meshes with all vertices"
+                                          : "Meshes simplified"]++;
             }
-            r.skip(8 * 4);
-            r.skip(8 * std::int64_t(r.count(8)));
-            r.skip(1);
-            out.push_back(resolve(material));
+            else if (error.empty()) {
+                error = "no triangles";
+            }
         }
-        r.skip(8);    // the positions of the vertices come next
-        if (sections && r.i32() != 12) {
-            throw PackageError("unexpected data after the sections");
+        if (mOptions.maxVertices != NO_FACES && !isOriginal) {
+            mesh = boxMesh(source.bounds, materials);
         }
-        return out;
+        if (!error.empty() && mOptions.maxVertices != NO_FACES) {
+            problem(i, (mOptions.maxVertices > 0 ? "replaced with a box: " : "materials could not be read, one empty slot used instead: ") + error);
+        }
+
+        const bool keepsCollision = mOptions.maxVertices == UNLIMITED && isOriginal;
+        removeIf(i.properties, [&](const Property& p) {
+            const std::string& n = p.name.text;
+            return n == "LODInfo" || (!keepsCollision && (n == "BodySetup" || n.starts_with("UseSimple"))) || (!isOriginal && n == "LightMapCoordinateIndex");
+        });
+        if (!isOriginal) {
+            i.properties.push_back(makeInt("LightMapCoordinateIndex", 1));
+        }
+        writeProperties(i, e);
+        dummyassets::writeMesh(e, source.bounds, mesh, keepsCollision ? resolve(source.body) : 0, guid(mPackage.path(*i.object, false)));
     }
 
     // ------------------------------------------------------------ textures
-
-    struct Mip {
-        int width, height;
-        View data;
-    };
-
-    std::vector<Mip> readMips(const Item& i) {
-        Reader r = mPackage.reader(*i.object);
-        r.seek(i.nativeAt);
-        return withLayouts(r, [](Reader& at, const BulkLayout& layout) {
-            readBulk(at, layout);    // the source picture
-            std::vector<Mip> out;
-            const std::int32_t n = at.count(20);
-            if (n > 16) {
-                throw PackageError("too many mips");
-            }
-            for (std::int32_t k = 0; k < n; ++k) {
-                const Bulk b = readBulk(at, layout);
-                const std::int32_t width = at.i32(), height = at.i32();
-                if (width < 1 || height < 1 || width > 16384 || height > 16384) {
-                    throw PackageError("invalid mip size");
-                }
-                if (!b.data.empty()) {
-                    out.push_back({ width, height, b.data });
-                }
-            }
-            at.skip(16);    // the cache's id has to fit as well
-            return out;
-        });
-    }
 
     void writeTexture(Item& i, Output::Export& e) {
         std::string format = nameOf(i.properties, "Format");
         if (format.empty()) {
             format = "PF_A8R8G8B8";
         }
-        const std::string compression = nameOf(i.properties, "CompressionSettings");
-        std::vector<Mip> mips = readMips(i);
+        const bool isNormalMap = nameOf(i.properties, "CompressionSettings").find("Normalmap") != std::string::npos;
+        Reader r = mPackage.reader(*i.object);
+        r.seek(i.nativeAt);
+        std::vector<Mip> mips = readMips(r);
+        const std::deque<Bytes> cached = loadCached(i, mips);    // owns what is not in the package
         Image made;    // owns the picture if it is not one of the game's
-        const auto tooBig = [&](const Mip& m) { return std::max(m.width, m.height) > mOptions.maxTexture; };
-        if (!mips.empty() && std::all_of(mips.begin(), mips.end(), tooBig) && imageSize(format, mips.back().width, mips.back().height)) {
-            made = scaleDown(format, mips.back().width, mips.back().height, mips.back().data, mOptions.maxTexture);
+
+        const auto tooBig = [&](const Mip& m) { return m.longest() > mOptions.maxTexture; };
+        if (mOptions.maxTexture == NO_PIXELS) {
+            mips.clear();
+        }
+        else if (!mips.empty() && imageSize(format, mips[0].width, mips[0].height)
+            && (std::all_of(mips.begin(), mips.end(), tooBig) || (mOptions.maxTexture < BLOCK_SIZE && isBlockFormat(format)))) {
+            // The game's own small mips are not smaller than a block
+            const Mip& from = sourceFor(mips);
+            made = scaleDown(format, from.width, from.height, from.data, mOptions.maxTexture);
             mReport.notes["Textures downscaled by the generator"]++;
         }
         else {
             std::erase_if(mips, tooBig);
         }
-        if (made.data.empty() && mips.empty()) {
-            made = plainImage(compression.find("Normalmap") != std::string::npos);
+        if (made.data.empty() && mips.empty() && mOptions.maxTexture != NO_PIXELS) {
+            made = plainImage(isNormalMap, mOptions.maxTexture);
             mReport.notes["Textures without pixel data, replaced with a plain color"]++;
         }
         if (!made.data.empty()) {
-            mips = { { made.width, made.height, made.data } };
+            mips = { { made.width, made.height, made.data, 0, 0, 0 } };
             format = made.format;
         }
 
@@ -564,8 +488,8 @@ private:
                  "DeferCompression", "bIsSourceArtUncompressed" }) {
             removeIf(i.properties, [&](const Property& p) { return p.name.text == gone; });
         }
-        const Properties size = { makeInt("SizeX", mips[0].width), makeInt("SizeY", mips[0].height),
-            makeEnum("Format", "EPixelFormat", format.c_str()), makeInt("MipTailBaseIdx", static_cast<std::int32_t>(mips.size()) - 1) };
+        const Properties size = { makeInt("SizeX", mips.empty() ? 0 : mips[0].width), makeInt("SizeY", mips.empty() ? 0 : mips[0].height),
+            makeEnum("Format", "EPixelFormat", format.c_str()), makeInt("MipTailBaseIdx", std::max(static_cast<std::int32_t>(mips.size()) - 1, 0)) };
         i.properties.insert(i.properties.begin(), size.begin(), size.end());
         writeProperties(i, e);
 
@@ -579,6 +503,45 @@ private:
         e.body.putAs<std::int32_t>(0, 0, 0);    // nothing for mobile devices and Flash
         Output::bulk(e, {});
         e.body.putAs<std::int32_t>(0);
+    }
+
+    // Loads the mips up to the limit from the cache, and leaves out the others that are there
+    std::deque<Bytes> loadCached(Item& i, std::vector<Mip>& mips) {
+        std::deque<Bytes> loaded;
+        const std::string cache = nameOf(i.properties, "TextureFileCacheName");
+        const bool onlyCached = std::all_of(mips.begin(), mips.end(), [](const Mip& m) { return m.data.empty(); });
+        bool isMissing = false;
+        for (Mip& m : mips) {
+            const bool isNeeded = m.longest() <= mOptions.maxTexture || (onlyCached && &m == &mips.back());
+            if (!m.data.empty() || !isNeeded || mOptions.maxTexture == NO_PIXELS) {
+                continue;
+            }
+            if (mCaches.find(cache).empty()) {
+                isMissing = true;
+                continue;
+            }
+            try {
+                m.data = loaded.emplace_back(mCaches.read(cache, m.offset, m.storedSize, m.size));
+            }
+            catch (const PackageError& e) {
+                problem(i, e.what());
+            }
+        }
+        if (isMissing) {
+            mReport.notes["Textures limited to the version in the package, because the .tfc file with larger ones was not found"]++;
+        }
+        std::erase_if(mips, [](const Mip& m) { return m.data.empty(); });
+        return loaded;
+    }
+
+    // The smallest one that is still good enough to scale down
+    const Mip& sourceFor(const std::vector<Mip>& mips) const {
+        for (std::size_t k = mips.size(); k-- > 0;) {
+            if (mips[k].longest() >= 2 * std::max(mOptions.maxTexture, BLOCK_SIZE) || k == 0) {
+                return mips[k];
+            }
+        }
+        return mips.front();
     }
 
     // ------------------------------------------------------------ materials
@@ -670,7 +633,7 @@ private:
 
     // Only textures in this package. Others may be missing in UDK
     bool hasPicture(std::int32_t texture) {
-        return texture > 0 && alive(texture) && isA(mItems[static_cast<std::size_t>(texture) - 1], "Texture2D");
+        return mOptions.maxTexture != NO_PIXELS && texture > 0 && alive(texture) && isA(mItems[static_cast<std::size_t>(texture) - 1], "Texture2D");
     }
 
     static void place(Properties& list, int x, int y) {
@@ -767,11 +730,28 @@ private:
     Schema& mSchema;
     const Options& mOptions;
     Report& mReport;
+    TextureCaches mCaches;
     std::vector<Item> mItems;
     std::map<std::int32_t, std::vector<Item*>> mParameters;    // of each material
     Output mOutput;
 };
 
+}
+
+bool isAlwaysRemoved(const Package& package, const Object& object) {
+    if (!object.size || !object.cls || isScriptClass(object.className)) {
+        return true;
+    }
+    for (const Object* o = &object; o; o = package.object(o->outer)) {
+        if (o->index < 0) {
+            continue;
+        }
+        if (o->flags & CLASS_DEFAULT || o->name.text.starts_with("Default__") || o->className.starts_with("SoundNode")
+            || std::any_of(std::begin(UNWANTED), std::end(UNWANTED), [&](const auto& u) { return o->className == u.cls; })) {
+            return true;
+        }
+    }
+    return false;
 }
 
 Bytes convert(const Package& package, Schema& schema, const Options& options, Report& report) {

@@ -86,4 +86,7 @@ private:
 
 Bytes zlibDecompress(View data, std::size_t size);
 
+// Data that the engine has compressed in blocks
+Bytes readCompressed(Reader& r);
+
 }

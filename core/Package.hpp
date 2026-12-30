@@ -68,6 +68,7 @@ public:
     View guid;
     std::vector<Name> names;
     std::vector<Object> imports, exports;
+    std::size_t tablesEnd = 0;    // behind the last of the three tables
 
     bool cooked() const { return flags & PACKAGE_COOKED; }
     const Object* object(std::int32_t reference) const;    // null for 0

@@ -100,6 +100,7 @@ Package::Package(Bytes file, std::string packageTitle) :
         o.offset = static_cast<std::size_t>(offset);
         o.size = static_cast<std::size_t>(size);
     }
+    tablesEnd = std::max({ n.pos(), im.pos(), ex.pos() });
     auto check = [&](std::int32_t i) {
         if (i > exportCount || -std::int64_t(i) > importCount) {
             throw PackageError("the tables refer to an object that does not exist");
@@ -141,27 +142,8 @@ void Package::decompress(std::size_t compressionAt, std::size_t chunksAt, std::i
             throw PackageError("the compressed parts do not fit together");
         }
         Reader r(data, static_cast<std::size_t>(c.storedAt), data.size());
-        if (r.u32() != TAG) {
-            throw PackageError("a compressed part is damaged");
-        }
-        const std::int64_t block = r.i32();
-        r.skip(4);
-        const std::int64_t total = r.i32();
-        if (block <= 0 || total < 0) {
-            throw PackageError("a compressed part is damaged");
-        }
-        std::vector<std::pair<std::int32_t, std::int32_t>> blocks;
-        for (std::int64_t i = 0; i < (total + block - 1) / block; ++i) {
-            const std::int32_t stored = r.i32(), size = r.i32();
-            if (size < 0 || size > block) {
-                throw PackageError("a compressed part is damaged");
-            }
-            blocks.emplace_back(stored, size);
-        }
-        for (const auto& [stored, size] : blocks) {
-            const Bytes plain = zlibDecompress(r.take(stored), static_cast<std::size_t>(size));
-            out.insert(out.end(), plain.begin(), plain.end());
-        }
+        const Bytes plain = readCompressed(r);
+        out.insert(out.end(), plain.begin(), plain.end());
     }
     data = std::move(out);
 }

@@ -31,3 +31,4 @@ target_compile_definitions(DummyAssets PRIVATE PLUGIN_VERSION="${PLUGIN_VERSION}
 target_link_libraries(DummyAssets PRIVATE DummyAssetsCore Qt6::Core Qt6::Gui Qt6::Widgets)
 
 install(TARGETS DummyAssets DESTINATION .)
+install(FILES LICENSES.txt DESTINATION .)

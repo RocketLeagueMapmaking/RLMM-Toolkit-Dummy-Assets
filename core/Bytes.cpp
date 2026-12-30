@@ -272,4 +272,30 @@ Bytes zlibDecompress(View data, std::size_t size) {
     return out;
 }
 
+Bytes readCompressed(Reader& r) {
+    if (r.u32() != 0x9E2A83C1) {
+        throw PackageError("a compressed part is damaged");
+    }
+    const std::int64_t block = r.i32();
+    r.skip(4);
+    const std::int64_t total = r.i32();
+    if (block <= 0 || total < 0) {
+        throw PackageError("a compressed part is damaged");
+    }
+    std::vector<std::pair<std::int32_t, std::int32_t>> blocks;
+    for (std::int64_t i = 0; i < (total + block - 1) / block; ++i) {
+        const std::int32_t stored = r.i32(), size = r.i32();
+        if (size < 0 || size > block) {
+            throw PackageError("a compressed part is damaged");
+        }
+        blocks.emplace_back(stored, size);
+    }
+    Bytes out;
+    for (const auto& [stored, size] : blocks) {
+        const Bytes plain = zlibDecompress(r.take(stored), static_cast<std::size_t>(size));
+        out.insert(out.end(), plain.begin(), plain.end());
+    }
+    return out;
+}
+
 }
