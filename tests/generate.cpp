@@ -43,12 +43,16 @@ int main(int argc, char** argv) {
         // Also UDK's compiled scripts, or those from scripts.py
         std::vector<std::filesystem::path> scripts;
         for (const auto& file : std::filesystem::directory_iterator(arguments[0])) {
+            const std::string title = dummyassets::Package::titleOf(file.path());
+            if (title == "Startup") {
+                continue;
+            }
             if (file.path().extension() == ".u" || dummyassets::isScriptPackage(dummyassets::Package::titleOf(file.path()))) {
                 scripts.push_back(file.path());
             }
         }
         std::sort(scripts.begin(), scripts.end());
-        dummyassets::Generator generator(scripts);
+        dummyassets::Generator generator(scripts, dummyassets::findPackage(arguments[0], "Startup"));
         for (const std::string& failure : generator.failures()) {
             std::cout << "Could not be read: " << failure << "\n";
         }
@@ -59,10 +63,32 @@ int main(int argc, char** argv) {
             try {
                 std::uint64_t estimate = 0;
                 try {
-                    estimate = dummyassets::estimateSize(dummyassets::inspect(arguments[i]), options, caches);
+                    const std::string title = dummyassets::Package::titleOf(arguments[i]);
+                    std::vector<std::filesystem::path> all = scripts;
+                    all.insert(all.begin(), dummyassets::findPackage(arguments[0], "Startup"));
+                    estimate = dummyassets::estimateSize(
+                        dummyassets::isCombinedPackage(title) ? dummyassets::inspectSplit(all, title) : dummyassets::inspect(arguments[i]), options, caches);
                 }
                 catch (const dummyassets::PackageError& e) {
                     std::cout << "Cannot be inspected: " << e.what() << "\n";    // then it must not be possible to generate, either
+                }
+                if (const std::string title = dummyassets::Package::titleOf(arguments[i]); dummyassets::isCombinedPackage(title)) {
+                    std::uint64_t size = 0;
+                    int count = 0;
+                    generator.split(title, options, [&](const dummyassets::GeneratedPackage& package) {
+                        const std::string report = dummyassets::describe(package);
+                        std::cout << report;
+                        size += package.data.size() + report.size();
+                        ++count;
+                        dummyassets::save(package, arguments[1], title);
+                        return true;
+                    });
+                    std::cout << title << "\n  Packages: " << count << "\n  Estimated: " << estimate << " for " << size << " bytes\n";
+                    if (estimate < size) {
+                        std::cout << "  The estimate is too low\n";
+                        ++failed;
+                    }
+                    continue;
                 }
                 const dummyassets::GeneratedPackage package = generator.generate(arguments[i], options);
                 const std::string report = dummyassets::describe(package);

@@ -45,6 +45,7 @@ class Schema {
 public:
     void add(Package package);
     bool hasPackage(const std::string& title) const;
+    const std::deque<Package>& packages() const { return mPackages; }
 
     const Struct* find(const std::string& path);    // Engine.StaticMesh, in any case. Null if unknown. Also knows classes without a declaration
     const Struct* findStruct(const std::string& name);    // by its name alone

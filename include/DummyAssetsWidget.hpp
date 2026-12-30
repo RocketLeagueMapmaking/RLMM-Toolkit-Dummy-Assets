@@ -73,6 +73,7 @@ private:
     QList<QPushButton*> mCategoryButtons;
     QTreeWidget mPackages;
     std::vector<std::filesystem::path> mDeclarations;    // The Core UPKs. Empty if they were not found
+    std::filesystem::path mStartup;    // Contains packages without a file of their own. Empty if it was not found
     std::vector<std::filesystem::path> mTextureCaches;    // The folders with .tfc files
 
     // Output

@@ -75,7 +75,7 @@ def placed(p):
     if id(p) not in PLACED:
         PLACED[id(p)] = out = {}
         for o in p.exports:
-            if "StaticMeshComponent" not in o.cls: continue
+            if "StaticMeshComponent" not in o.cls and o.cls != "TargetIndicator_TA": continue
             try: values = {q.name: q.value for q in p.read(o)[0]}
             except Broken: continue
             if values.get("StaticMesh") and isinstance(values.get("Materials"), list):
@@ -269,10 +269,21 @@ def importable(p, i, scripts=()):
     return not i or i.name.lower() in scripts
 
 
+def check_object(old, new, o, n, exists, limit, vertices):
+    """Compares everything about an object but its class and place. The material nodes are checked with their material"""
+    offset = not old.licensee; mesh = {"LODInfo"} if vertices == "all" else MESH if vertices in ("box", "0") else MESH - {"LightMapCoordinateIndex"}
+    cube = {"SizeX", "SizeY", "NumMips", "bIsCubemapValid", *(f"Face{a}{b}" for a in ("Pos", "Neg") for b in "XYZ")} if not limit else set(); props, r = new.read(n)
+    ignored = ALWAYS | (mesh if n.cls == "StaticMesh" else TEXTURE if n.cls == "Texture2D" else {"LODInfo", "bHasVertexColors"} if n.cls == "SkeletalMesh" else cube if n.cls == "TextureCube" else {"RawData"} if n.cls == "SwfMovie" else set()) | ({"MaterialExpressionEditorX", "MaterialExpressionEditorY"} if n.cls.startswith("MaterialExpression") else set())
+    for what in compare(old.read(o)[0], props, exists, ignored): wrong(n, what)
+    if n.cls == "StaticMesh": check_mesh(old, new, o, n, offset, vertices)
+    elif n.cls == "SkeletalMesh": check_skeletal(old, new, o, n, offset, vertices)
+    elif n.cls == "Texture2D": check_texture(new, n, limit)
+    elif n.cls == "InstancedStaticMeshComponent" and r.unpack("3i") != (0, 80, 0): wrong(n, "its instances")
+    elif r.pos != r.end and n.cls not in ("StaticMeshComponent", "StaticMeshComponent_TA", "TargetIndicator_TA", "GlobalLookupTexture_TA", "RB_BodySetup", "TextureCube", "TextureRenderTarget2D", "TextureRenderTargetCube", "TeamColorScriptedTexture_TA", "PhysicsAssetInstance"): wrong(n, "data after its properties")
+
+
 def main(original, result, limit=128, vertices="box"):
-    old, new = (Package(Path(f).read_bytes()) for f in (original, result)); offset = not old.licensee; limit = 1 << 30 if limit == "all" else int(limit); mesh = MESH - {"LightMapCoordinateIndex"} if vertices not in ("box", "0") else MESH
-    if vertices == "all": mesh = {"LODInfo"}
-    cube = {"SizeX", "SizeY", "NumMips", "bIsCubemapValid", *(f"Face{a}{b}" for a in ("Pos", "Neg") for b in "XYZ")} if not limit else set()
+    old, new = (Package(Path(f).read_bytes()) for f in (original, result)); offset = not old.licensee; limit = 1 << 30 if limit == "all" else int(limit)
     if (new.version, new.licensee, new.engine, new.cooker, new.compression, new.chunks) != (868, 0, 12791, 0, 0, 0) or new.flags != 1: problems.append("a wrong header")
     end = new.exports[0].offset
     for e in new.exports:
@@ -280,6 +291,7 @@ def main(original, result, limit=128, vertices="box"):
         end = e.offset + e.size
     if end != len(new.data): problems.append("the file doesn't end after the last object")
     before = {Ref(o.cls, o.path): o for o in old.exports}; after = {Ref(o.cls, o.path): o for o in new.exports}; outside = {Ref(i.cls, i.path) for i in old.imports if importable(old, i, SCRIPTS)}
+    outside |= {Ref(i.cls, i.path) for i in old.imports} & {Ref(i.cls, i.path) for i in new.imports}    # in a package from Startup or TAGame
     for i in new.imports:
         if not importable(new, i): problems.append(f"{i.path} is an import inside of an export, which makes UDK crash")
     exists = lambda ref: ref in after or ref in outside; counts = Counter(); previews = Counter()
@@ -295,12 +307,7 @@ def main(original, result, limit=128, vertices="box"):
         if n.outer and not new.object(n.outer): wrong(n, "outside of everything")
         if n.flags & ARCHETYPE_FLAG != o.flags & ARCHETYPE_FLAG: wrong(n, "is an archetype in only one of them")
         if n.cls in REWRITTEN: previews[str(check_material(old, new, o, n, {k.path for k in before}).get("DiffuseColor"))] += 1; continue
-        ignored = ALWAYS | (mesh if n.cls == "StaticMesh" else TEXTURE if n.cls == "Texture2D" else {"LODInfo", "bHasVertexColors"} if n.cls == "SkeletalMesh" else cube if n.cls == "TextureCube" else set()) | ({"MaterialExpressionEditorX", "MaterialExpressionEditorY"} if n.cls.startswith("MaterialExpression") else set())
-        for what in compare(old.read(o)[0], props, exists, ignored): wrong(n, what)
-        if n.cls == "StaticMesh": check_mesh(old, new, o, n, offset, vertices)
-        elif n.cls == "SkeletalMesh": check_skeletal(old, new, o, n, offset, vertices)
-        elif n.cls == "Texture2D": check_texture(new, n, limit)
-        elif r.pos != r.end and n.cls not in ("StaticMeshComponent", "RB_BodySetup", "TextureCube", "TextureRenderTarget2D", "TextureRenderTargetCube", "TeamColorScriptedTexture_TA", "PhysicsAssetInstance"): wrong(n, "data after its properties")
+        check_object(old, new, o, n, exists, limit, vertices)
     if new.wrong_sizes: problems.append(f"{new.wrong_sizes} structs with a wrong size")
     unused = set(range(1, len(new.imports) + 1)) - {-i.outer for i in new.imports} - {-e.class_index for e in new.exports} - {-e.archetype for e in new.exports}
     gone = Counter(o.cls for k, o in before.items() if k not in after)

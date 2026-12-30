@@ -8,10 +8,11 @@ placeholders, simplified versions or the complete content.
 
 - The packages to generate Dummy Assets from, decrypted and decompressed, for example with
   [RLUPKTool](https://github.com/RocketLeagueMapmaking/RLMM-Toolkit-RLUPKTool). This plugin contains no decryption.
-- The six Core UPKs `AkAudio`, `Core`, `Engine`, `GFxUI`, `ProjectX` and `TAGame`, also decrypted and decompressed. No
-  Dummy Assets are generated from them. Packages do not contain the types of array elements, so the generator reads them
-  from the class declarations in the Core UPKs. The plugin finds the Core UPKs in the selected folder, the output folder of
-  RLUPKTool or the folder used by the Dummy Classes plugin, in this order.
+- The six Core UPKs `AkAudio`, `Core`, `Engine`, `GFxUI`, `ProjectX` and `TAGame`, also decrypted and decompressed.
+  Packages do not contain the types of array elements, so the generator reads them from the class declarations in the Core
+  UPKs. The plugin finds the Core UPKs in the selected folder, the output folder of RLUPKTool or the folder used by the Dummy
+  Classes plugin, in this order.
+- `Startup`, in one of the same folders. Without it, references to the assets that it contains are set to None.
 - For textures larger than 64 pixels: the `.tfc` files in Rocket League's `TAGame\CookedPCConsole` folder. The plugin finds
   them if the folder is selected in RLUPKTool, if the toolkit knows the location of the game, or if they are next to the
   packages.
@@ -29,9 +30,9 @@ name. Existing Dummy Assets are replaced. The game's own packages are never over
 ### Folders
 
 The packages are sorted into subfolders of the output folder, with the same categories as the filters: `Cars`, `Boosts`,
-`GoalExplosions` and so on. Maps have one folder each, such as `Maps\BeckwithPark`, which also contains their sounds and
-preview images. Maps that the plugin does not know have a folder with the first word of their name. Menus are in `GFX`, game
-modes in `GameInfo`, and everything else is in `Misc`.
+`GoalExplosions` and so on. `Core` contains the packages from `Startup` and `TAGame`. Maps have one folder each, such as
+`Maps\BeckwithPark`, which also contains their sounds and preview images. Maps that the plugin does not know have a folder with
+the first word of their name. Menus are in `GFX`, game modes in `GameInfo`, and everything else is in `Misc`.
 
 UDK finds packages in all subfolders of `Content` by their names, so each package must only exist once. When a package is
 generated, an older one directly in the output folder is deleted. If there is one in another subfolder, it is kept, and the
@@ -73,8 +74,22 @@ lists connected parameters.
 In packages of maps, the game removes the materials of nearly all meshes, because every placed object has its own list. The
 empty slots are filled in from these objects. If they differ, such as for both teams, the most frequent material is used.
 
-The game's packages also refer to objects that are only in groups of other packages, such as `Startup`. UDK cannot find these
-objects by their names, so such references are set to None, and the report contains their number.
+If a package refers to an object that neither has a file nor is in `Startup` or a Core UPK, the reference is set to None, and the
+report contains the number of these references.
+
+### Core
+
+Many packages that the game's assets refer to have no file of their own, such as `PhysicalMaterials`, `PostProcess`,
+`FX_Textures` and `FXActorEvents`. The game stores their contents in `Startup` and `TAGame`, and UDK reports that it cannot
+find them. Both are listed in the **Core** category. The plugin splits them into about 340 packages with the original names and
+saves these in the folder `Core`. Generate them once before opening maps or other Dummy Assets in UDK, and again after game
+updates.
+
+- Some packages are divided between `Startup`, `TAGame` and `ProjectX`. They are always merged, so it does not matter which one
+  is generated first.
+- Packages that are also part of UDK are skipped, such as `EngineMaterials`, because UDK needs its own version of them.
+
+Thumbnail packages, which end in `_T_SF`, and unreleased items with random names are not listed.
 
 ### Report
 
@@ -93,7 +108,7 @@ be read. Read errors usually indicate that a game update has changed the package
   | File | Purpose |
   |---|---|
   | `Generator` | Generates and saves packages, and writes the report |
-  | `Converter` | Determines which objects are kept, and rebuilds them |
+  | `Converter` | Determines which objects are kept, and rebuilds them. Splits `Startup` and `TAGame` |
   | `Assets` | Reads meshes, textures and `.tfc` files |
   | `Mesh` | Boxes, simplification, and writing static meshes |
   | `SkeletalMesh` | Writes skeletal meshes |
@@ -124,6 +139,7 @@ be read. Read errors usually indicate that a game update has changed the package
 
   generate --vertices 256 --texture 64 <folder with the Core UPKs> <output folder> <packages>...
   python tests/check_output.py <original> <generated> 64 256
+  python tests/check_split.py <folder with Startup and the Core UPKs> <folder with the packages from both> 64 256
   ```
 
 `RLMMInterface.hpp` must not be modified. It must match the version in RLMM Toolkit.

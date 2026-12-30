@@ -1,7 +1,9 @@
 #include "Estimate.hpp"
 
 #include <algorithm>
+#include <deque>
 #include <fstream>
+#include <functional>
 #include <set>
 
 #include "Image.hpp"
@@ -17,6 +19,7 @@ constexpr std::size_t OBJECT_EXTRA = 16;    // empty data after the properties
 constexpr std::size_t MATERIAL_EXTRA = 900;    // two nodes, their inputs, and the data after the properties
 constexpr std::size_t PARAMETER_EXTRA = 160;    // its position, and the connection to a node
 constexpr std::size_t REPORT_SIZE = 600, REPORT_CLASS_SIZE = 12;
+constexpr std::size_t SPLIT_EXTRA = 100;    // names and imports that an object adds to the package that it gets into
 
 constexpr std::size_t WHOLE_FILE_SIZE = 1 << 20;    // smaller packages are read at once
 constexpr std::size_t LARGE_OBJECT_SIZE = 1 << 14;    // worth a look at how much of it is properties
@@ -209,24 +212,18 @@ std::size_t textureSize(const PackageContent::TextureSize& texture, const Option
 
 }
 
-PackageContent inspect(const std::filesystem::path& path) {
-    PartialPackage file(path);
-    const Package& package = file.package();
-    PackageContent out;
-    out.rest = HEADER_SIZE + REPORT_SIZE + IMPORT_SIZE * package.imports.size();
-    for (const Name& name : package.names) {
-        out.rest += 4 + name.text.size() + 1 + 8;
-        if (std::any_of(name.text.begin(), name.text.end(), [](char c) { return c & 0x80; })) {
-            out.rest += name.text.size() + 1;    // UTF-16
-        }
-    }
+namespace {
 
-    std::set<std::string> classes;
+std::size_t sizeOfName(const Name& name) {
+    const bool isUtf16 = std::any_of(name.text.begin(), name.text.end(), [](char c) { return c & 0x80; });
+    return 4 + (isUtf16 ? 2 : 1) * (name.text.size() + 1) + 8;
+}
+
+// Adds all objects for which `counts` returns true
+void add(PartialPackage& file, PackageContent& out, const std::function<bool(const Object&)>& counts) {
+    const Package& package = file.package();
     for (const Object& o : package.exports) {
-        if (classes.insert(o.className).second) {
-            out.rest += 2 * (o.className.size() + REPORT_CLASS_SIZE);
-        }
-        if (isAlwaysRemoved(package, o)) {
+        if (!counts(o)) {
             continue;
         }
         out.rest += EXPORT_SIZE + OBJECT_EXTRA;
@@ -284,6 +281,61 @@ PackageContent inspect(const std::filesystem::path& path) {
         else if (o.className.find("Material") != std::string::npos) {
             out.rest += MATERIAL_EXTRA;
         }
+    }
+}
+
+}
+
+PackageContent inspect(const std::filesystem::path& path) {
+    PartialPackage file(path);
+    const Package& package = file.package();
+    PackageContent out;
+    out.rest = HEADER_SIZE + REPORT_SIZE + IMPORT_SIZE * package.imports.size();
+    for (const Name& name : package.names) {
+        out.rest += sizeOfName(name);
+    }
+    std::set<std::string> classes;
+    for (const Object& o : package.exports) {
+        if (classes.insert(o.className).second) {
+            out.rest += 2 * (o.className.size() + REPORT_CLASS_SIZE);
+        }
+    }
+    add(file, out, [&](const Object& o) { return !isAlwaysRemoved(package, o); });
+    return out;
+}
+
+PackageContent inspectSplit(const std::vector<std::filesystem::path>& paths, const std::string& title) {
+    std::deque<PartialPackage> files;
+    const PartialPackage* which = nullptr;
+    for (const std::filesystem::path& path : paths) {
+        const PartialPackage& file = files.emplace_back(path);
+        if (lower(file.package().title) == lower(title)) {
+            which = &file;
+        }
+    }
+    if (!which) {
+        throw PackageError("the package was not found");
+    }
+    std::set<std::string> groups;
+    for (const Object& o : which->package().exports) {
+        if (isSplitOff(which->package(), o)) {
+            groups.insert(groupTitle(which->package(), o));
+        }
+    }
+
+    // Each package has its own header, and names and imports for its objects
+    PackageContent out;
+    out.rest = (HEADER_SIZE + REPORT_SIZE) * groups.size();
+    std::set<std::string> objects;
+    for (PartialPackage& file : files) {
+        const Package& package = file.package();
+        add(file, out, [&](const Object& o) {
+            if (!isSplitOff(package, o) || !groups.contains(groupTitle(package, o)) || !objects.insert(keyOf(package, o)).second) {
+                return false;
+            }
+            out.rest += sizeOfName(o.name) + SPLIT_EXTRA;
+            return true;
+            });
     }
     return out;
 }

@@ -7,6 +7,7 @@ from collections import namedtuple
 CLASS_DEFAULT, ARCHETYPE, HAS_STACK = 0x200, 0x400, 0x0200000000000000
 PACKED = {"Vector": "3f", "Rotator": "3i", "Color": "4B", "LinearColor": "4f", "Guid": "4I", "Vector2D": "2f", "Vector4": "4f", "Plane": "4f", "Quat": "4f",
           "Matrix": "16f", "Box": "6fB", "IntPoint": "2i"}
+NUMBERS = ("RankThresholds", "IncludePaintIDs", "FaceTriData")                          # arrays that look like references
 REFERENCES = ("ObjectProperty", "ComponentProperty", "ClassProperty", "InterfaceProperty")
 Ref = namedtuple("Ref", "cls path")                     # an object as its class and full path
 Prop = namedtuple("Prop", "name index type tag value")
@@ -42,12 +43,14 @@ class Object:
     def path(self):
         out, o = self.name, self
         while o.outer: o = self.package.object(o.outer); out = o.name + "." + out
-        return out
+        if self.package.title is None: return out
+        return (f"{self.package.title}.{out}" if o.index > 0 and (o.cls != "Package" or not self.package.has_groups) else out).lower()
 
 
 class Package:
-    def __init__(self, data):
-        self.data = data; r = Reader(data, 0, len(data))
+    def __init__(self, data, title=None, has_groups=False):
+        """With a title, paths are full ones in lower case. `has_groups`: groups at the top stand for other packages"""
+        self.title, self.has_groups = title, has_groups; self.data = data; r = Reader(data, 0, len(data))
         tag, self.version, self.licensee, self.header_size = r.unpack("IHHi")
         if tag != 0x9E2A83C1: raise Broken("no package")
         r.text(); self.flags_at = r.pos; self.flags = r.unpack("I"); self.counts_at = r.pos
@@ -104,7 +107,8 @@ class Package:
             if kind == "BoolProperty": out.append(Prop(name, index, kind, tag, r.unpack("B"))); continue
             start = r.pos
             if tag in PACKED: out.append(Prop(name, index, kind, tag, r.unpack(PACKED[tag]))); self.wrong_sizes += r.pos - start != size; continue
-            r.skip(size); inner = Reader(self.data, start, start + size); value = self.value(inner, kind, tag, size)
+            r.skip(size); inner = Reader(self.data, start, start + size)
+            value = [inner.i32() for _ in range(size // 4)] if name in NUMBERS else self.value(inner, kind, tag, size)
             if inner.pos != inner.end: raise Broken(f"{name}: {inner.end - inner.pos} bytes left over")
             out.append(Prop(name, index, kind, tag, value))
         return out

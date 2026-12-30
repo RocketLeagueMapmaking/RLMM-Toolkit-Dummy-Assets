@@ -55,11 +55,11 @@ const QHash<QString, QString>& mapFolders() {
 }
 
 // Checked with the names of all packages and the slots of all items, as of December 2026. A few
-// packs have items of several kinds, and are listed by what is in them. The same as in RLUPKTool, but without
-// Core, because those packages have no assets.
+// packs have items of several kinds, and are listed by what is in them. The same as in RLUPKTool.
 const QList<PackageCategory>& packageCategories() {
     static const QString core = "(Core|Engine|GFxUI|IpDrv|WinDrv|AkAudio|ProjectX|TAGame|Startup|GuidCache|OnlineSubsystem.*)$";
     static const QList<PackageCategory> instance = {
+        category("Core", "hardware/cpu", "^" + core),
         // Everything but levels and Core ends in _SF, so this also finds new maps
         category("Maps", "navigation/map", "^(?!" + core + ")(?!.*_SF$)"),
         category("Cars", "misc/meter-high", "^Body_(?!.*Skin)"),
@@ -88,6 +88,12 @@ quint32 categoriesOf(const QString& package) {
         }
     }
     return bits;
+}
+
+bool isIgnored(const QString& package) {
+    // Such as p04e1b65ee30c8b03b566_SF
+    static const QRegularExpression pattern("(_T_SF|^p[0-9a-f]{20}_SF)$", QRegularExpression::CaseInsensitiveOption);
+    return pattern.match(package).hasMatch();
 }
 
 QString folderOf(const QString& package) {

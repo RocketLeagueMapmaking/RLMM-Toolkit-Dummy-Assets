@@ -3,8 +3,10 @@
 
 #include <climits>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <set>
+#include <unordered_set>
 
 #include "Properties.hpp"
 
@@ -35,7 +37,25 @@ struct Report {
 // Whether an object is left out in any case, as far as the names of its class and of those that contain it can tell
 bool isAlwaysRemoved(const Package& package, const Object& object);
 
-// An empty result means that there is nothing in the package to keep
-Bytes convert(const Package& package, Schema& schema, const Options& options, Report& report);
+// Identifies an object in all packages. Objects of different classes can have the same path
+std::string keyOf(const Package& package, const Object& object);
+using KeySet = std::unordered_set<std::string>;
+
+// The game's packages have groups that stand for other packages. Whether an object is in one, and not always removed
+bool isGrouped(const Package& package, const Object& object);
+
+// The same, but not for packages that UDK has as well
+bool isSplitOff(const Package& package, const Object& object);
+std::string groupTitle(const Package& package, const Object& object);    // in lower case, or empty if it is in none
+
+// An empty result means that there is nothing in the package to keep. `elsewhere` are the objects of packages that only exist
+// after a split, so that references to them stay
+Bytes convert(const Package& package, Schema& schema, const Options& options, const KeySet& elsewhere, Report& report);
+
+// Turns each group of one of the packages into a package of its own, together with what the others have in the same group.
+// If more than one has an object, the first one counts. `done` gets the title and the content of each new package, and
+// returns whether to go on
+void split(const std::vector<const Package*>& packages, std::size_t which, Schema& schema, const Options& options,
+    const std::function<bool(const std::string& title, Bytes data, const Report& report)>& done);
 
 }

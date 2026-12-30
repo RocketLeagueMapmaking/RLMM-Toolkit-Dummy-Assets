@@ -41,7 +41,7 @@ enum Column { PackageColumn, SizeColumn, ResultColumn };
 const int FILE_ROLE = Qt::UserRole;
 const int CATEGORIES_ROLE = Qt::UserRole + 1;
 
-const int CATEGORIES_PER_ROW = 7;
+const int CATEGORIES_PER_ROW = 8;
 
 struct Quality {
     const char *name, *description;
@@ -104,16 +104,17 @@ QHBoxLayout* createFolderRow(QLineEdit& edit, QPushButton& button) {
     return row;
 }
 
+bool isReady(const std::filesystem::path& path) {
+    return !path.empty() && dummyassets::checkPackage(path) == dummyassets::PackageState::Ready;
+}
+
 // The Core UPKs in a folder, or nothing if they are not all decrypted and decompressed
 std::vector<std::filesystem::path> findReadyCorePackages(const QString& folder) {
     if (folder.isEmpty()) {
         return {};    // That would be the current folder
     }
     const std::vector<std::filesystem::path> paths = dummyassets::findCorePackages(QFileInfo(folder).filesystemFilePath());
-    const bool isReady = std::all_of(paths.begin(), paths.end(), [](const std::filesystem::path& path) {
-        return !path.empty() && dummyassets::checkPackage(path) == dummyassets::PackageState::Ready;
-        });
-    return isReady ? paths : std::vector<std::filesystem::path>();
+    return std::all_of(paths.begin(), paths.end(), isReady) ? paths : std::vector<std::filesystem::path>();
 }
 
 QString sentence(QString text) {
@@ -124,17 +125,32 @@ QString titleOf(const QString& file) {
     return QString::fromStdString(dummyassets::Package::titleOf(QFileInfo(file).filesystemFilePath()));
 }
 
-// For the result column
-QString resultOf(const dummyassets::GeneratedPackage& package) {
-    if (package.data.empty()) {
-        return "No assets";
+// What was generated from a package. More than one package if it had to be split
+struct Total {
+    qsizetype packages = 0, objects = 0, problems = 0;
+    qint64 size = 0;
+
+    void add(const dummyassets::GeneratedPackage& package) {
+        ++packages;
+        objects += qsizetype(package.objectCount());
+        size += qint64(package.data.size());
     }
-    QString result = QString("%1, %L2 objects").arg(QLocale().formattedDataSize(qint64(package.data.size()), 1)).arg(package.objectCount());
-    if (!package.report.problems.empty()) {
-        result += QString(", %L1 read errors").arg(package.report.problems.size());
+
+    // For the result column
+    QString text() const {
+        if (packages == 0) {
+            return "No assets";
+        }
+        QString text = QString("%1, %L2 objects").arg(QLocale().formattedDataSize(size, 1)).arg(objects);
+        if (packages > 1) {
+            text += QString(" in %L1 packages").arg(packages);
+        }
+        if (problems > 0) {
+            text += QString(", %L1 read errors").arg(problems);
+        }
+        return text;
     }
-    return result;
-}
+};
 
 // Packages below the folder by name in lower case
 QMultiHash<QString, QString> findPackages(const QString& folder) {
@@ -274,10 +290,14 @@ QVBoxLayout* DummyAssetsWidget::createCategoryButtons() {
 // in the Core UPKs, which are usually decrypted already.
 void DummyAssetsWidget::findDeclarations() {
     mDeclarations.clear();
+    mStartup.clear();
     for (const QString& folder : { mFolderEdit.text(), decryptedPackagesFolder(), dummyClassesFolder() }) {
-        mDeclarations = findReadyCorePackages(folder);
-        if (!mDeclarations.empty()) {
-            return;
+        if (mDeclarations.empty()) {
+            mDeclarations = findReadyCorePackages(folder);
+        }
+        if (mStartup.empty() && !folder.isEmpty()) {
+            const std::filesystem::path startup = dummyassets::findPackage(QFileInfo(folder).filesystemFilePath(), "Startup");
+            mStartup = isReady(startup) ? startup : std::filesystem::path();
         }
     }
 }
@@ -318,7 +338,8 @@ void DummyAssetsWidget::listPackages() {
     for (const QFileInfo& file : files) {
         const QString title = titleOf(file.fileName());
         // The shader cache is not a normal package
-        if (dummyassets::isScriptPackage(title.toStdString()) || title.contains("RefShaderCache")
+        const bool hasNoAssets = dummyassets::isScriptPackage(title.toStdString()) && !dummyassets::isCombinedPackage(title.toStdString());
+        if (hasNoAssets || isIgnored(title) || title.contains("RefShaderCache")
             || (title == file.completeBaseName() && decrypted.contains(title.toLower()))) {
             continue;
         }
@@ -544,13 +565,14 @@ void DummyAssetsWidget::onGenerateClicked() {
         mWorker->wait();    // It can need a moment after its last signal
     }
     const std::vector<std::filesystem::path> declarations = mDeclarations;
+    const std::filesystem::path startup = mStartup;
     const QString output = mOutputEdit.text();
     const dummyassets::Options options = this->options();
     auto result = std::make_shared<QString>();
     // Must not touch widgets
-    mWorker.reset(QThread::create([this, declarations, files, output, options, result]() {
+    mWorker.reset(QThread::create([this, declarations, startup, files, output, options, result]() {
         try {
-            dummyassets::Generator generator(declarations);
+            dummyassets::Generator generator(declarations, startup);
             qCInfo(pluginLog).noquote() << "Class declarations read from"
                 << QDir::toNativeSeparators(QString::fromStdWString(declarations.front().parent_path().wstring()));
             for (const std::string& failure : generator.failures()) {
@@ -564,19 +586,33 @@ void DummyAssetsWidget::onGenerateClicked() {
             for (int i = 0; i < files.size() && !QThread::currentThread()->isInterruptionRequested(); ++i) {
                 emit packageStarted(i);
                 try {
-                    const dummyassets::GeneratedPackage package = generator.generate(QFileInfo(files[i]).filesystemFilePath(), options);
-                    if (!package.data.empty()) {
-                        dummyassets::save(package, QFileInfo(output).filesystemFilePath(),
-                            QFileInfo(folderOf(titleOf(files[i]))).filesystemFilePath());
-                        saved.append(titleOf(files[i]).toLower());
-                        ++generated;
+                    const std::filesystem::path file = QFileInfo(files[i]).filesystemFilePath();
+                    Total total;
+                    const auto onPackage = [&](const dummyassets::GeneratedPackage& package) {
+                        if (!package.data.empty()) {
+                            dummyassets::save(package, QFileInfo(output).filesystemFilePath(),
+                                QFileInfo(folderOf(titleOf(files[i]))).filesystemFilePath());
+                            saved.append(QString::fromStdString(package.title).toLower());
+                            total.add(package);
+                        }
+                        for (const std::string& problem : package.report.problems) {
+                            qCWarning(pluginLog).noquote() << "Failed to read:" << QString::fromStdString(package.title + ", " + problem);
+                            hasProblems = true;
+                            ++total.problems;
+                        }
+                        report += QString::fromStdString(dummyassets::describe(package)) + "\n";
+                        return !QThread::currentThread()->isInterruptionRequested();
+                    };
+                    // If it is not ready, generate() says why
+                    const std::string title = titleOf(files[i]).toStdString();
+                    if (dummyassets::isCombinedPackage(title) && isReady(file)) {
+                        generator.split(title, options, onPackage);
                     }
-                    for (const std::string& problem : package.report.problems) {
-                        qCWarning(pluginLog).noquote() << "Failed to read:" << QString::fromStdString(package.title + ", " + problem);
-                        hasProblems = true;
+                    else {
+                        onPackage(generator.generate(file, options));
                     }
-                    report += QString::fromStdString(dummyassets::describe(package)) + "\n";
-                    emit packageFinished(i, resultOf(package));
+                    generated += total.packages > 0;
+                    emit packageFinished(i, total.text());
                 }
                 catch (const std::exception& e) {
                     const QString error = sentence(QString::fromUtf8(e.what()));
@@ -688,7 +724,11 @@ void DummyAssetsWidget::startInspection(const QStringList& files, int total) {
     }
     mInspection = std::make_shared<QHash<QString, Inspected>>();
     // Must not touch widgets
-    mInspector.reset(QThread::create([this, files, total, results = mInspection]() {
+    std::vector<std::filesystem::path> combined = mDeclarations;    // In the order of the generator
+    if (!mStartup.empty()) {
+        combined.insert(combined.begin(), mStartup);
+    }
+    mInspector.reset(QThread::create([this, files, total, combined, results = mInspection]() {
         QElapsedTimer timer;
         timer.start();
         for (const QString& file : files) {
@@ -698,7 +738,9 @@ void DummyAssetsWidget::startInspection(const QStringList& files, int total) {
             const QFileInfo info(file);
             Inspected inspected{ info.size(), info.lastModified(), {} };
             try {
-                inspected.content = dummyassets::inspect(info.filesystemFilePath());
+                const std::string title = titleOf(file).toStdString();
+                inspected.content = dummyassets::isCombinedPackage(title) ? dummyassets::inspectSplit(combined, title)
+                    : dummyassets::inspect(info.filesystemFilePath());
             }
             catch (const std::exception&) {
                 // Nothing can be generated from it either

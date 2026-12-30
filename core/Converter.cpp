@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <deque>
+#include <unordered_map>
 
 #include "Assets.hpp"
 #include "Image.hpp"
@@ -49,17 +50,69 @@ bool isScriptClass(const std::string& cls) {
         || cls == "TextBuffer" || cls == "MetaData";
 }
 
+// Packages that UDK has as well. The game's version of them has other contents
+bool isUdkPackage(const std::string& title) {
+    static const std::set<std::string> names = { "enginebuildings", "enginedebugmaterials", "enginefonts", "enginematerials", "enginemeshes",
+        "engineproduction", "engineresources", "enginescenes", "enginesounds", "enginevolumetrics", "engine_mi_shaders", "nodebuddies",
+        "soundclassesandmodes", "unrealed",
+        // The scripts, of which Startup has some as well
+        "akaudio", "core", "engine", "gfxui", "projectx", "tagame" };
+    const std::string name = lower(title);
+    return names.contains(name) || name.starts_with("engine_materialfunctions") || name.starts_with("editor");
+}
+
+// The top level group that an object is in, or null. In the game's packages, it stands for another package
+const Object* groupOf(const Package& package, const Object& object) {
+    const Object* top = &object;
+    while (const Object* up = package.object(top->outer)) {
+        top = up;
+    }
+    return top->index > 0 && top->className == "Package" ? top : nullptr;
+}
+
+// With the package. Those that are only a group count as the package that they stand for
+std::string fullPath(const Package& package, const Object& o) {
+    return package.path(o, !groupOf(package, o));
+}
+
+class Converter;
+
+// What the converters of several packages have in common when their groups become packages
+struct Split {
+    std::unordered_map<std::string, std::pair<Converter*, std::int32_t>> objects;    // what is kept, by keyOf()
+    std::map<std::string, std::string> titles;    // of the new packages, by title in lower case
+    std::map<std::string, Report> reports;    // by title in lower case
+    std::string current;    // the title of the package that gets written, in lower case
+};
+
 class Converter {
 public:
-    Converter(const Package& p, Schema& s, const Options& o, Report& r) :
+    Converter(const Package& p, Schema& s, const Options& o, const KeySet& elsewhere, Report* r, Split* split = nullptr) :
         mPackage(p),
         mSchema(s),
         mOptions(o),
+        mElsewhere(elsewhere),
         mReport(r),
+        mSplit(split),
         mCaches(o.textureCaches),
         mItems(p.exports.size()) {}
 
     Bytes run() {
+        analyse();
+        prepare();
+        Output output;
+        mOutput = &output;
+        reserve(mItems);
+        if (!output.exportCount()) {
+            return {};
+        }
+        writeAll(mItems);
+        return output.finish(mPackage.guid);
+    }
+
+    // The steps for a split. Each one has to be done for all packages before the next one
+
+    void analyse() {
         for (Item& i : mItems) {
             select(i);
         }
@@ -70,19 +123,48 @@ public:
             }
         }
         dropInsides();
-        collectMaterials();
         pruneGroups();
         for (Item& i : mItems) {
             countDropped(i);
         }
+    }
+
+    // If more than one package has an object, the first one counts, together with everything inside
+    void enter() {
+        const auto add = [&](Item& i) { return mSplit->objects.try_emplace(keyOf(mPackage, *i.object), this, i.object->index).second; };
+        const auto assetOf = [&](const Object& o) {
+            const Object* asset = &o;
+            for (const Object* up = &o; up && up->className != "Package"; up = mPackage.object(up->outer)) {
+                asset = up;
+            }
+            return asset;
+        };
         for (Item& i : mItems) {
-            if (i.kept) {
-                i.reference = mOutput.reserve();
+            if (i.kept && assetOf(*i.object) == i.object && i.object->outer) {
+                i.isDuplicate = !add(i);
             }
         }
-        if (!mOutput.exportCount()) {
-            return {};
+        for (Item& i : mItems) {
+            if (i.kept && assetOf(*i.object) != i.object) {
+                i.isDuplicate = item(*assetOf(*i.object)).isDuplicate || !add(i);
+            }
+            if (i.kept && i.object->className != "Package") {
+                const Object* group = groupOf(mPackage, *i.object);
+                mSplit->titles.try_emplace(titleOf(i), group->name.str());
+                mTitles.insert(titleOf(i));
+            }
         }
+        for (Item& i : mItems) {
+            if (i.kept && !i.isDuplicate && i.object->outer) {
+                mGroups[titleOf(i)].push_back(&i);
+            }
+        }
+    }
+
+    const std::set<std::string>& titles() const { return mTitles; }    // of packages that this one has objects for, in lower case
+
+    void prepare() {
+        collectMaterials();
         for (Item& i : mItems) {
             if (i.kept && isA(i, "MaterialExpression") && i.object->outer > 0) {
                 mParameters[i.object->outer].push_back(&i);
@@ -93,19 +175,24 @@ public:
                 place(list[k]->properties, 600, static_cast<int>(k) * 160);
             }
         }
-        for (Item& i : mItems) {
-            if (i.kept) {
-                write(i);
-            }
-        }
-        return mOutput.finish(mPackage.guid);
     }
+
+    // Of the current package of the split
+    void begin(Output& output) {
+        mOutput = &output;
+        mReport = &mSplit->reports[mSplit->current];
+        mUnavailable.clear();
+        reserve(mGroups[mSplit->current]);
+    }
+    void writeCurrent() { writeAll(mGroups[mSplit->current]); }
+    Bytes guidOf(const std::string& title) const { return guid(title); }
 
 private:
     struct Item {
         const Object* object = nullptr;
         const Struct* cls = nullptr;
         bool kept = false;
+        bool isDuplicate = false;    // in a split: another package has it
         std::string reason;    // why not
         std::int32_t reference = 0;    // in the output
         std::int32_t templateOwner = 0;
@@ -126,6 +213,12 @@ private:
     void select(Item& i) {
         const Object& o = mPackage.exports[static_cast<std::size_t>(&i - mItems.data())];
         i.object = &o;
+        if (mSplit) {
+            const std::string group = groupTitle(mPackage, o);
+            if (group.empty() || isUdkPackage(group)) {
+                return drop(i, "");
+            }
+        }
         const Object* cls = mPackage.object(o.cls);
         if (!o.size) {
             return drop(i, "Empty objects");
@@ -202,13 +295,35 @@ private:
     }
 
     void countDropped(const Item& i) {
-        if (!i.kept) {
-            mReport.dropped[i.reason][i.object->className]++;
+        if (!i.kept && !i.reason.empty()) {
+            reportOf(i).dropped[i.reason][i.object->className]++;
         }
     }
 
+    std::string titleOf(const Item& i) const { return groupTitle(mPackage, *i.object); }
+    Report& reportOf(const Item& i) { return mSplit ? mSplit->reports[titleOf(i)] : *mReport; }
+
+    template <class Items>
+    void reserve(Items& items) {
+        for (auto& i : items) {
+            if (Item& x = asItem(i); x.kept) {
+                x.reference = mOutput->reserve();
+            }
+        }
+    }
+    template <class Items>
+    void writeAll(Items& items) {
+        for (auto& i : items) {
+            if (Item& x = asItem(i); x.kept) {
+                write(x);
+            }
+        }
+    }
+    static Item& asItem(Item& i) { return i; }
+    static Item& asItem(Item* i) { return *i; }
+
     void problem(const Item& i, const std::string& what) {
-        mReport.problems.push_back(i.object->className + " " + mPackage.path(*i.object, false) + ": " + what);
+        reportOf(i).problems.push_back(i.object->className + " " + mPackage.path(*i.object, false) + ": " + what);
     }
 
     // Everything that has to be known before the first object is written, because references go in all directions
@@ -292,7 +407,7 @@ private:
         }
         const auto best = std::max_element(it->second.begin(), it->second.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
         const std::int32_t material = resolve(best->first);
-        mReport.notes["Empty material slots of meshes, filled in from objects in the map"] += material != 0;
+        mReport->notes["Empty material slots of meshes, filled in from objects in the map"] += material != 0;
         return material;
     }
 
@@ -309,45 +424,71 @@ private:
 
     // ------------------------------------------------------------ references
 
+    // 0 if it is not available in UDK
     std::int32_t resolve(std::int32_t reference) {
-        if (reference > 0) {
-            return mItems[static_cast<std::size_t>(reference) - 1].reference;
-        }
         if (!reference) {
             return 0;
         }
         const Object& o = *mPackage.object(reference);
-        if (!isImportable(reference)) {
-            if (mUnavailable.insert(reference).second && o.className != "Package") {
-                mReport.notes["Referenced objects that are neither in this package nor in one with their name, set to None"]++;
+        if (!mSplit && reference > 0) {
+            return item(o).reference;
+        }
+        if (mSplit) {
+            const auto found = mSplit->objects.find(keyOf(mPackage, o));
+            if (found != mSplit->objects.end() && lower(fullPath(o)).starts_with(mSplit->current + ".")) {
+                const auto& [part, index] = found->second;
+                return part->mItems[static_cast<std::size_t>(index) - 1].reference;
+            }
+        }
+        if (!alive(reference)) {
+            if (mUnavailable.insert(reference).second && o.className != "Package" && reference < 0) {
+                mReport->notes["Referenced objects that are neither in this package nor in one with their name, set to None"]++;
             }
             return 0;
         }
-        const Object* outer = mPackage.object(o.outer);
-        const std::int32_t up = o.outer > 0 ? mOutput.importObject("Core", "Package", 0, outer->name) : resolve(o.outer);
-        if (outer && !up) {
-            return 0;    // inside of something that's left out
-        }
-        return mOutput.importObject(o.classPackage, o.className, up, o.name);
+        return importObject(o);
     }
+
+    // Something in another package. For an object that is in this one, because it will be in another one after the split
+    std::int32_t importObject(const Object& o) {
+        const Object* outer = mPackage.object(o.outer);
+        std::int32_t up = 0;
+        if (outer) {
+            up = importObject(*outer);
+        }
+        else if (o.index > 0 && o.className != "Package") {
+            up = mOutput->importObject("Core", "Package", 0, mPackage.title);
+        }
+        std::string classPackage = o.classPackage;
+        if (o.index > 0) {
+            const std::string path = o.cls ? mPackage.path(*mPackage.object(o.cls)) : "Core";
+            classPackage = path.substr(0, path.find('.'));
+        }
+        return mOutput->importObject(classPackage, o.className, up, o.name);
+    }
+
+    std::string fullPath(const Object& o) const { return dummyassets::fullPath(mPackage, o); }
 
     // The game's packages contain groups of other packages. Something that is in such a group in yet another package is an
-    // import inside of an export. It has no package file of its own, and UDK crashes when it reads such an import. Only the
-    // script packages always exist
+    // import inside of an export. UDK crashes when it reads such an import. Only the script packages always exist, and
+    // packages from a split if the object is known to be there
     bool isImportable(std::int32_t reference) const {
-        const Object* o = mPackage.object(reference);
-        while (o && o->index < 0) {
-            o = mPackage.object(o->outer);
-        }
-        return !o || isScriptPackage(*o);
-    }
-
-    bool isScriptPackage(const Object& o) const {
-        return !o.outer && o.className == "Package" && mSchema.hasPackage(o.name.str());
+        const Object& o = *mPackage.object(reference);
+        const Object* group = groupOf(mPackage, o);
+        return !group || mSchema.hasPackage(group->name.str()) || mElsewhere.contains(keyOf(mPackage, o));
     }
 
     bool alive(std::int32_t reference) const {
-        return (reference < 0 && isImportable(reference)) || (reference > 0 && mItems[static_cast<std::size_t>(reference) - 1].kept);
+        if (!reference) {
+            return false;
+        }
+        if (!mSplit) {
+            return reference < 0 ? isImportable(reference) : mItems[static_cast<std::size_t>(reference) - 1].kept;
+        }
+        const std::string path = lower(fullPath(*mPackage.object(reference))), title = path.substr(0, path.find('.'));
+        return title != path
+            && (mSplit->objects.contains(keyOf(mPackage, *mPackage.object(reference))) || isUdkPackage(title)
+                || (!groupOf(mPackage, *mPackage.object(reference)) && reference < 0 && !mSplit->titles.contains(title)));
     }
 
     // A GUID that stays the same each time, so that a package only changes when the game's does
@@ -366,7 +507,7 @@ private:
 
     void write(Item& i) {
         const Object& o = *i.object;
-        Output::Export& e = mOutput.at(i.reference);
+        Output::Export& e = mOutput->at(i.reference);
         const bool group = o.className == "Package";
         const Object* outer = mPackage.object(o.outer);
         e.cls = resolve(o.cls);
@@ -380,19 +521,22 @@ private:
         else if (!outer || outer->className == "Package") {
             e.flags |= PUBLIC | STANDALONE;    // an asset, which others can refer to
         }
+        else if (mSplit) {
+            e.flags |= PUBLIC;    // what referred to it can be in another package now
+        }
 
         if (i.component) {
             e.body.put(resolve(i.templateOwner));
         }
         e.body.putAs<std::int32_t>(-1);    // net index
         if (group) {
-            mOutput.name(e.body, {});
+            mOutput->name(e.body, {});
         }
         else {
             writeContent(i, e);
         }
 
-        Report::Count& count = mReport.kept[o.className];
+        Report::Count& count = mReport->kept[o.className];
         count.objects++;
         count.bytesBefore += o.size;
         count.bytesAfter += e.body.size();
@@ -421,6 +565,9 @@ private:
         }
         else if (isA(i, "StaticMeshComponent") || isA(i, "RB_BodySetup")) {
             e.body.putAs<std::int32_t>(0);    // no light maps, no cooked physics
+            if (isA(i, "InstancedStaticMeshComponent")) {
+                e.body.putAs<std::int32_t>(80, 0);    // no instances. They are only placed in maps
+            }
         }
         else if (isA(i, "PhysicsAssetInstance")) {    // pairs of bodies that do not collide: two numbers and a bool each
             Reader r = mPackage.reader(*i.object);
@@ -432,7 +579,7 @@ private:
     }
 
     void writeProperties(const Item& i, Output::Export& e) {
-        mOutput.properties(e.body, i.properties, [&](std::int32_t r) { return resolve(r); });
+        mOutput->properties(e.body, i.properties, [&](std::int32_t r) { return resolve(r); });
     }
 
     static bool qualitySwitch(const Property& p) {
@@ -523,7 +670,7 @@ private:
             if (!original.triangles.empty()) {
                 const bool fits = original.vertices.size() <= static_cast<std::size_t>(mOptions.maxVertices);
                 mesh = fits ? std::move(original) : simplify(original, static_cast<std::size_t>(mOptions.maxVertices));
-                mReport.notes[mesh.triangles.empty() ? "Meshes with too many materials for the vertex limit, replaced with boxes"
+                mReport->notes[mesh.triangles.empty() ? "Meshes with too many materials for the vertex limit, replaced with boxes"
                         : fits                       ? "Meshes with all vertices"
                                                      : "Meshes simplified"]++;
             }
@@ -577,7 +724,7 @@ private:
         const Property* clothing = find(i.properties, "ClothingAssets");
         const auto* assets = clothing ? std::get_if<std::shared_ptr<Array>>(&clothing->value.data) : nullptr;
         writeProperties(i, e);
-        writeSkeletalMesh(mOutput, e, source, mesh, assets ? (*assets)->count : 0);
+        writeSkeletalMesh(*mOutput, e, source, mesh, assets ? (*assets)->count : 0);
     }
 
     // UDK expects one entry for each level of detail
@@ -625,14 +772,14 @@ private:
             // The game's own small mips are not smaller than a block
             const Mip& from = sourceFor(mips);
             made = scaleDown(format, from.width, from.height, from.data, mOptions.maxTexture);
-            mReport.notes["Textures downscaled by the generator"]++;
+            mReport->notes["Textures downscaled by the generator"]++;
         }
         else {
             std::erase_if(mips, tooBig);
         }
         if (made.data.empty() && mips.empty() && mOptions.maxTexture != NO_PIXELS) {
             made = plainImage(isNormalMap, mOptions.maxTexture);
-            mReport.notes["Textures without pixel data, replaced with a plain color"]++;
+            mReport->notes["Textures without pixel data, replaced with a plain color"]++;
         }
         if (!made.data.empty()) {
             mips = { { made.width, made.height, made.data, 0, 0, 0 } };
@@ -683,7 +830,7 @@ private:
             }
         }
         if (isMissing) {
-            mReport.notes["Textures limited to the version in the package, because the .tfc file with larger ones was not found"]++;
+            mReport->notes["Textures limited to the version in the package, because the .tfc file with larger ones was not found"]++;
         }
         std::erase_if(mips, [](const Mip& m) { return m.data.empty(); });
         return loaded;
@@ -767,9 +914,9 @@ private:
 
         // Two lists, because their references mean different things: the first one ends without the name None
         Writer first;
-        mOutput.properties(first, i.properties, [&](std::int32_t r) { return resolve(r); });
+        mOutput->properties(first, i.properties, [&](std::int32_t r) { return resolve(r); });
         e.body.raw(View(first.bytes).first(first.size() - 8));
-        mOutput.properties(e.body, extra, [](std::int32_t r) { return r; });
+        mOutput->properties(e.body, extra, [](std::int32_t r) { return r; });
 
         e.body.putAs<std::int32_t>(1, 0, 0, 0);    // one quality level. Errors, lengths of dependencies
         e.body.raw(guid(mPackage.path(*i.object, false) + ":shader"));    // UDK has no shaders for this id, so it compiles them
@@ -799,14 +946,14 @@ private:
     }
 
     std::int32_t addNode(const char* cls, const char* name, std::int32_t material, const Properties& list) {
-        const std::int32_t reference = mOutput.reserve();
-        Output::Export& e = mOutput.at(reference);
-        e.cls = mOutput.importClass("Engine", cls);
+        const std::int32_t reference = mOutput->reserve();
+        Output::Export& e = mOutput->at(reference);
+        e.cls = mOutput->importClass("Engine", cls);
         e.outer = material;
         e.name = name;
         e.flags = LOAD_ALWAYS | TRANSACTIONAL;
         e.body.putAs<std::int32_t>(-1);
-        mOutput.properties(e.body, list, [](std::int32_t r) { return r; });
+        mOutput->properties(e.body, list, [](std::int32_t r) { return r; });
         return reference;
     }
 
@@ -884,13 +1031,17 @@ private:
     const Package& mPackage;
     Schema& mSchema;
     const Options& mOptions;
-    Report& mReport;
+    const KeySet& mElsewhere;
+    Report* mReport;
+    Split* mSplit;
     TextureCaches mCaches;
     std::set<std::int32_t> mUnavailable;
     std::map<std::pair<std::int32_t, std::size_t>, std::map<std::int32_t, int>> mPlacedMaterials;    // How often each one is in the slot of a mesh
     std::vector<Item> mItems;
     std::map<std::int32_t, std::vector<Item*>> mParameters;    // of each material
-    Output mOutput;
+    std::set<std::string> mTitles;
+    std::map<std::string, std::vector<Item*>> mGroups;    // what this package adds to those of a split, by title in lower case
+    Output* mOutput = nullptr;
 };
 
 }
@@ -911,8 +1062,55 @@ bool isAlwaysRemoved(const Package& package, const Object& object) {
     return false;
 }
 
-Bytes convert(const Package& package, Schema& schema, const Options& options, Report& report) {
-    return Converter(package, schema, options, report).run();
+std::string keyOf(const Package& package, const Object& object) {
+    return lower(object.className + " " + fullPath(package, object));
+}
+
+bool isGrouped(const Package& package, const Object& object) {
+    const Object* group = groupOf(package, object);
+    return group && group != &object && object.className != "Package" && !isAlwaysRemoved(package, object);
+}
+
+bool isSplitOff(const Package& package, const Object& object) {
+    return isGrouped(package, object) && !isUdkPackage(groupTitle(package, object));
+}
+
+std::string groupTitle(const Package& package, const Object& object) {
+    const Object* group = groupOf(package, object);
+    return group ? lower(group->name.str()) : "";
+}
+
+Bytes convert(const Package& package, Schema& schema, const Options& options, const KeySet& elsewhere, Report& report) {
+    return Converter(package, schema, options, elsewhere, &report).run();
+}
+
+void split(const std::vector<const Package*>& packages, std::size_t which, Schema& schema, const Options& options,
+    const std::function<bool(const std::string&, Bytes, const Report&)>& done) {
+    Split all;
+    const KeySet none;
+    std::deque<Converter> parts;
+    for (const Package* p : packages) {
+        parts.emplace_back(*p, schema, options, none, nullptr, &all).analyse();
+    }
+    for (Converter& part : parts) {
+        part.enter();
+    }
+    for (Converter& part : parts) {
+        part.prepare();
+    }
+    for (const std::string& title : parts[which].titles()) {
+        all.current = title;
+        Output output;
+        for (Converter& part : parts) {
+            part.begin(output);
+        }
+        for (Converter& part : parts) {
+            part.writeCurrent();
+        }
+        if (!done(all.titles[title], output.finish(parts.front().guidOf(title)), all.reports[title])) {
+            return;
+        }
+    }
 }
 
 }

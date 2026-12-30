@@ -27,6 +27,9 @@ struct PackageContent {
 // Much faster than loading the package, because most of it is skipped. Throws a PackageError if it cannot be read
 PackageContent inspect(const std::filesystem::path& package);
 
+// The same for all packages from a combined one. `packages` are those that are searched for them, see Generator::split()
+PackageContent inspectSplit(const std::vector<std::filesystem::path>& packages, const std::string& title);
+
 // Never too low, including what the package adds to the report. `caches` are those of the options
 std::uint64_t estimateSize(const PackageContent& content, const Options& options, TextureCaches& caches);
 

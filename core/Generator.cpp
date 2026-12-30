@@ -14,7 +14,9 @@ namespace {
 
 // Packages of the game and of UDK that only have scripts, besides those in corePackages()
 const char* const OTHER_SCRIPT_PACKAGES[] = { "GameFramework", "IpDrv", "WinDrv", "XAudio2", "OnlineSubsystemPC",
-    "OnlineSubsystemSteamworks", "OnlineSubsystemGameSpy", "OnlineSubsystemLive", "UnrealEd", "GFxUIEditor", "Startup" };
+    "OnlineSubsystemSteamworks", "OnlineSubsystemGameSpy", "OnlineSubsystemLive", "OnlineSubsystemEOS", "UnrealEd", "GFxUIEditor",
+    "GuidCache" };
+const char* const STARTUP = "Startup";
 
 std::string sizeText(std::uintmax_t bytes) {
     char text[32];
@@ -43,28 +45,35 @@ const std::vector<std::string>& corePackages() {
 }
 
 std::vector<std::filesystem::path> findCorePackages(const std::filesystem::path& folder) {
-    std::vector<std::filesystem::path> paths(corePackages().size());
+    std::vector<std::filesystem::path> paths;
+    for (const std::string& title : corePackages()) {
+        paths.push_back(findPackage(folder, title));
+    }
+    return paths;
+}
+
+std::filesystem::path findPackage(const std::filesystem::path& folder, const std::string& title) {
+    std::filesystem::path found;
     std::error_code error;
     for (std::filesystem::directory_iterator file(folder, error), end; !error && file != end; file.increment(error)) {
         const std::filesystem::path& path = file->path();
-        if (lower(path.extension().string()) != ".upk") {
-            continue;
-        }
-        const std::string title = lower(Package::titleOf(path));
-        for (std::size_t i = 0; i < paths.size(); ++i) {
-            // The longer name is the one with _decrypted
-            if (title == lower(corePackages()[i]) && path.filename().native().size() > paths[i].filename().native().size()) {
-                paths[i] = path;
-            }
+        // The longer name is the one with _decrypted
+        if (lower(path.extension().string()) == ".upk" && lower(Package::titleOf(path)) == lower(title)
+            && path.filename().native().size() > found.filename().native().size()) {
+            found = path;
         }
     }
-    return paths;
+    return found;
+}
+
+bool isCombinedPackage(const std::string& title) {
+    return lower(title) == lower(STARTUP) || lower(title) == "tagame";
 }
 
 bool isScriptPackage(const std::string& title) {
     const auto matches = [&title](const std::string& name) { return lower(name) == lower(title); };
     return std::any_of(corePackages().begin(), corePackages().end(), matches)
-        || std::any_of(std::begin(OTHER_SCRIPT_PACKAGES), std::end(OTHER_SCRIPT_PACKAGES), matches);
+        || matches(STARTUP) || std::any_of(std::begin(OTHER_SCRIPT_PACKAGES), std::end(OTHER_SCRIPT_PACKAGES), matches);
 }
 
 std::size_t GeneratedPackage::objectCount() const {
@@ -75,7 +84,7 @@ std::size_t GeneratedPackage::objectCount() const {
     return count;
 }
 
-Generator::Generator(const std::vector<std::filesystem::path>& scripts) {
+Generator::Generator(const std::vector<std::filesystem::path>& scripts, const std::filesystem::path& startup) {
     for (const std::filesystem::path& path : scripts) {
         try {
             mSchema.add(Package::load(path));
@@ -90,6 +99,52 @@ Generator::Generator(const std::vector<std::filesystem::path>& scripts) {
         }
     }
     mSchema.check(mFailures);
+
+    if (!startup.empty()) {
+        try {
+            mStartup.emplace(Package::load(startup));
+        }
+        catch (const PackageError& e) {
+            mFailures.push_back(std::string(STARTUP) + ": " + e.what());
+        }
+    }
+    for (const Package* package : combined()) {
+        for (const Object& o : package->exports) {
+            if (isGrouped(*package, o)) {
+                mSplitOff.insert(keyOf(*package, o));
+            }
+        }
+    }
+}
+
+std::vector<const Package*> Generator::combined() const {
+    std::vector<const Package*> out;
+    if (mStartup) {
+        out.push_back(&*mStartup);
+    }
+    for (const Package& package : mSchema.packages()) {
+        out.push_back(&package);
+    }
+    return out;
+}
+
+void Generator::split(const std::string& title, const Options& options, const std::function<bool(const GeneratedPackage&)>& done) {
+    std::vector<const Package*> packages = combined();
+    const auto it = std::find_if(packages.begin(), packages.end(), [&](const Package* p) { return lower(p->title) == lower(title); });
+    if (it == packages.end()) {
+        throw PackageError("the package was not found");
+    }
+    dummyassets::split(packages, static_cast<std::size_t>(it - packages.begin()), mSchema, options,
+        [&](const std::string& name, Bytes data, const Report& report) {
+            GeneratedPackage result;
+            result.title = name;
+            result.data = std::move(data);
+            result.report = report;
+            for (const auto& [cls, kept] : report.kept) {
+                result.sizeBefore += kept.bytesBefore;
+            }
+            return done(result);
+        });
 }
 
 GeneratedPackage Generator::generate(const std::filesystem::path& path, const Options& options) {
@@ -102,7 +157,7 @@ GeneratedPackage Generator::generate(const std::filesystem::path& path, const Op
     result.title = package.title;
     std::error_code error;
     result.sizeBefore = std::filesystem::file_size(path, error);
-    result.data = convert(package, mSchema, options, result.report);
+    result.data = convert(package, mSchema, options, mSplitOff, result.report);
     return result;
 }
 
