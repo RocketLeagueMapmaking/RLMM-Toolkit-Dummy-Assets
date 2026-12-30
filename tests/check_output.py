@@ -67,12 +67,34 @@ def geometry(r):
     _, m = r.unpack("2i"); flat = r.unpack(f"{m}H") if m else (); return at, frames, colors, [flat[i:i + 3] for i in range(0, m, 3)]
 
 
+PLACED = {}
+
+
+def placed(p):
+    """{(path of a mesh, slot): Counter of the materials there where the map has it}"""
+    if id(p) not in PLACED:
+        PLACED[id(p)] = out = {}
+        for o in p.exports:
+            if "StaticMeshComponent" not in o.cls: continue
+            try: values = {q.name: q.value for q in p.read(o)[0]}
+            except Broken: continue
+            if values.get("StaticMesh") and isinstance(values.get("Materials"), list):
+                for k, m in enumerate(values["Materials"]):
+                    if m: out.setdefault((values["StaticMesh"].path, k), Counter())[m.cls, m.path] += 1
+    return PLACED[id(p)]
+
+
 def check_mesh(old, new, o, n, offset, limit):
     _, r = old.read(o); want = sections(r, offset); original = geometry(r) if limit not in ("box", "0") else None; _, r = new.read(n)
     bounds, box, nodes, tree, (raw_at, raw_count, raw_size), parts = sections(r, True)
     if any(abs(a - b) > 1e-3 * max(1, abs(a)) for a, b in zip(want[0][:6], bounds)): wrong(n, f"bounds {want[0]} became {bounds}")
     materials = [str(old.ref(s[0])) for s in want[5]]
-    if limit != "0" and materials != [str(new.ref(s[0])) for s in parts]: wrong(n, "other materials")
+    for k, (was, s) in enumerate(zip(materials, parts)):
+        now = new.ref(s[0]); choice = placed(old).get((o.path, k), Counter())
+        if was != "None" and str(now) == was: continue
+        if now is None and not any(m in {(x.cls, x.path) for x in new.exports} for m in choice): continue
+        if now is None or choice[now.cls, now.path] != max(choice.values(), default=1): wrong(n, f"slot {k} was {was}, is {now}, placed with {dict(choice)}")
+    if limit != "0" and len(parts) != max(len(materials), 1): wrong(n, "another number of materials")
     at, frames, colors, triangles = geometry(r)
     if limit == "0" and (parts or at or triangles): wrong(n, "has faces")
     if limit.isdigit() and len(at) > int(limit) and 3 * len(parts) <= int(limit): wrong(n, f"{len(at)} vertices are too many")

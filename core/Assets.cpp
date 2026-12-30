@@ -7,6 +7,10 @@
 
 namespace dummyassets {
 
+bool isMaterial(const Object* o) {
+    return !o || o->className.starts_with("Material") || o->className == "DecalMaterial";
+}
+
 namespace {
 
 struct Bulk {
@@ -92,10 +96,6 @@ Bounds readBounds(Reader& r) {
         bounds.radius = std::hypot(bounds.extent[0], bounds.extent[1], bounds.extent[2]);
     }
     return bounds;
-}
-
-bool isMaterial(const Object* o) {
-    return !o || o->className.starts_with("Material") || o->className == "DecalMaterial";
 }
 
 void checkPosition(const Mesh::Vec& position) {

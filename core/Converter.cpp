@@ -70,6 +70,7 @@ public:
             }
         }
         dropInsides();
+        collectMaterials();
         pruneGroups();
         for (Item& i : mItems) {
             countDropped(i);
@@ -211,31 +212,36 @@ private:
     }
 
     // Everything that has to be known before the first object is written, because references go in all directions
+    // Returns what follows the properties
+    Reader readProperties(Item& i, PropertyReader::Report report) {
+        const Object& o = *i.object;
+        Reader r = mPackage.reader(o);
+        if (o.flags & HAS_STACK) {
+            const std::int32_t node = r.i32();
+            r.skip(4 + 4 + 2);
+            if (r.count()) {
+                throw PackageError("unsupported state stack");
+            }
+            if (node) {
+                r.skip(4);
+            }
+        }
+        i.component = isA(i, "Component");
+        if (i.component) {
+            i.templateOwner = mPackage.reference(r);
+        }
+        r.skip(4);    // net index
+        i.properties = PropertyReader(mPackage, mSchema, std::move(report)).read(r, i.cls);
+        i.nativeAt = r.pos();
+        return r;
+    }
+
     void read(Item& i) {
         if (i.object->className == "Package") {
             return;
         }
         try {
-            const Object& o = *i.object;
-            Reader r = mPackage.reader(o);
-            if (o.flags & HAS_STACK) {
-                const std::int32_t node = r.i32();
-                r.skip(4 + 4 + 2);
-                if (r.count()) {
-                    throw PackageError("unsupported state stack");
-                }
-                if (node) {
-                    r.skip(4);
-                }
-            }
-            i.component = isA(i, "Component");
-            if (i.component) {
-                i.templateOwner = mPackage.reference(r);
-            }
-            r.skip(4);    // net index
-            PropertyReader reader(mPackage, mSchema, [&](const std::string& what) { problem(i, what); });
-            i.properties = reader.read(r, i.cls);
-            i.nativeAt = r.pos();
+            const Reader r = readProperties(i, [&](const std::string& what) { problem(i, what); });
             if (r.left() && !rebuilds(i)) {
                 drop(i, "Unsupported binary data");
             }
@@ -244,6 +250,50 @@ private:
             problem(i, e.what());
             drop(i, "Unreadable objects");
         }
+    }
+
+    // In maps, the game removes the materials of meshes that get other ones wherever they are placed. The placed objects still
+    // have theirs, which are nearly always the ones that belong to the mesh
+    void collectMaterials() {
+        for (const Item& i : mItems) {
+            const bool isStatic = isA(i, "StaticMeshComponent");
+            if (!isStatic && !isA(i, "SkeletalMeshComponent")) {
+                continue;
+            }
+            Item placed;    // most of them are part of the map, and were not read
+            placed.object = i.object;
+            placed.cls = i.cls;
+            try {
+                readProperties(placed, [](const std::string&) {});
+            }
+            catch (const PackageError&) {
+                continue;
+            }
+            const std::int32_t mesh = referenceOf(placed.properties, isStatic ? "StaticMesh" : "SkeletalMesh");
+            const Property* materials = find(placed.properties, "Materials");
+            const auto* list = materials ? std::get_if<std::shared_ptr<Array>>(&materials->value.data) : nullptr;
+            if (mesh <= 0 || !list) {
+                continue;
+            }
+            for (std::size_t slot = 0; slot < (*list)->items.size(); ++slot) {
+                const Reference* material = std::get_if<Reference>(&(*list)->items[slot].data);
+                if (material && alive(material->index) && isMaterial(mPackage.object(material->index))) {
+                    ++mPlacedMaterials[{ mesh, slot }][material->index];
+                }
+            }
+        }
+    }
+
+    // The most frequent one, or 0. The result is a reference in the output
+    std::int32_t placedMaterial(const Item& mesh, std::size_t slot) {
+        const auto it = mPlacedMaterials.find({ mesh.object->index, slot });
+        if (it == mPlacedMaterials.end()) {
+            return 0;
+        }
+        const auto best = std::max_element(it->second.begin(), it->second.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+        const std::int32_t material = resolve(best->first);
+        mReport.notes["Empty material slots of meshes, filled in from objects in the map"] += material != 0;
+        return material;
     }
 
     // Classes whose data after the properties is written anew. For all others there must be none
@@ -439,6 +489,9 @@ private:
         std::vector<std::int32_t> materials;
         for (Mesh::Section& s : source.mesh.sections) {
             s.material = resolve(s.material);
+            if (!s.material && mOptions.maxVertices != NO_FACES) {
+                s.material = placedMaterial(i, materials.size());
+            }
             materials.push_back(s.material);
         }
         if (materials.empty()) {
@@ -495,8 +548,12 @@ private:
         };
         std::string error;
         SkeletalMesh source = readSkeletalMesh(mPackage, r, isOn("bHasVertexColors"), error);
-        for (std::int32_t& m : source.materials) {
+        for (std::size_t slot = 0; slot < source.materials.size(); ++slot) {
+            std::int32_t& m = source.materials[slot];
             m = resolve(m);
+            if (!m) {
+                m = placedMaterial(i, slot);
+            }
         }
         const std::size_t vertices = source.mesh.vertices.size();
         Mesh box;
@@ -830,6 +887,7 @@ private:
     Report& mReport;
     TextureCaches mCaches;
     std::set<std::int32_t> mUnavailable;
+    std::map<std::pair<std::int32_t, std::size_t>, std::map<std::int32_t, int>> mPlacedMaterials;    // How often each one is in the slot of a mesh
     std::vector<Item> mItems;
     std::map<std::int32_t, std::vector<Item*>> mParameters;    // of each material
     Output mOutput;

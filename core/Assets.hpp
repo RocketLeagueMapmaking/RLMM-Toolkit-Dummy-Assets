@@ -42,6 +42,9 @@ struct Mip {
 // From the largest to the smallest one. Leaves out those that the game does not have. `r` is behind the properties
 std::vector<Mip> readMips(Reader r);
 
+// Whether something can be the material of a mesh. None can, too
+bool isMaterial(const Object* o);
+
 struct MeshSource {
     Bounds bounds;
     std::int32_t body = 0;    // the simple collision

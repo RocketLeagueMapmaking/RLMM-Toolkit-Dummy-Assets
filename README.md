@@ -59,6 +59,9 @@ removed objects are set to None.
 The node `DummyParameters` connects all parameters of a material to an unused input. UDK's material instance editor only
 lists connected parameters.
 
+In packages of maps, the game removes the materials of nearly all meshes, because every placed object has its own list. The
+empty slots are filled in from these objects. If they differ, such as for both teams, the most frequent material is used.
+
 The game's packages also refer to objects that are only in groups of other packages, such as `Startup`. UDK cannot find these
 objects by their names, so such references are set to None, and the report contains their number.
 
