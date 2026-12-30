@@ -587,11 +587,14 @@ void DummyAssetsWidget::onGenerateClicked() {
                 emit packageStarted(i);
                 try {
                     const std::filesystem::path file = QFileInfo(files[i]).filesystemFilePath();
+                    // If it is not ready, generate() says why
+                    const std::string title = titleOf(files[i]).toStdString();
+                    const bool isSplit = dummyassets::isCombinedPackage(title) && isReady(file);
                     Total total;
                     const auto onPackage = [&](const dummyassets::GeneratedPackage& package) {
                         if (!package.data.empty()) {
-                            dummyassets::save(package, QFileInfo(output).filesystemFilePath(),
-                                QFileInfo(folderOf(titleOf(files[i]))).filesystemFilePath());
+                            const QString folder = isSplit ? folderOfPart(QString::fromStdString(package.title)) : folderOf(titleOf(files[i]));
+                            dummyassets::save(package, QFileInfo(output).filesystemFilePath(), QFileInfo(folder).filesystemFilePath());
                             saved.append(QString::fromStdString(package.title).toLower());
                             total.add(package);
                         }
@@ -603,9 +606,7 @@ void DummyAssetsWidget::onGenerateClicked() {
                         report += QString::fromStdString(dummyassets::describe(package)) + "\n";
                         return !QThread::currentThread()->isInterruptionRequested();
                     };
-                    // If it is not ready, generate() says why
-                    const std::string title = titleOf(files[i]).toStdString();
-                    if (dummyassets::isCombinedPackage(title) && isReady(file)) {
+                    if (isSplit) {
                         generator.split(title, options, onPackage);
                     }
                     else {

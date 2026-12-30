@@ -23,3 +23,7 @@ bool isIgnored(const QString& package);
 // Where the package belongs in the output folder, such as "Boosts" or "Maps/BeckwithPark". The folders have the names of
 // the categories without spaces
 QString folderOf(const QString& package);
+
+// The same for a package from inside Startup or TAGame. Their names have no _SF and follow other rules. Only the packages
+// that the whole game depends on are in "Core", and those that are not known are in "Misc"
+QString folderOfPart(const QString& package);

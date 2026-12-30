@@ -52,6 +52,51 @@ const QHash<QString, QString>& mapFolders() {
     return instance;
 }
 
+struct PartFolder {
+    QString name;
+    QRegularExpression pattern;
+};
+
+// The first match counts. Checked with the contents of the packages and what refers to them, as of December 2026
+const QList<PartFolder>& partFolders() {
+    const auto folder = [](const QString& name, const QString& pattern) {
+        return PartFolder{ name, QRegularExpression("^(" + pattern + ")$", QRegularExpression::CaseInsensitiveOption) };
+    };
+    static const QList<PartFolder> instance = {
+        // Settings, lists and materials that everything else depends on
+        folder("Core", "Archetypes|Bots|CameraShakes|CertifiedStat|CustomColors|DLCPacks|ESportsTeamDatabase|LightCurveTypes|MapList"
+            "|PhysicalMaterials|PostProcess|Product(Paint|Slots|SpecialEdition|sDB)|StatEvents|ThumbnailRenderer(s|_Assets)|XPManager"),
+        folder("Maps/Arc", "SpaceStation_.*"),
+        folder("Maps/ChampionField", "CS_.*|Stadium_ChampField_.*"),
+        folder("Maps/Deadeye", "Outlaw_.*"),
+        folder("Maps/Labs", "Labs.*"),
+        folder("Maps/Mannfield", "Mannfield.*"),
+        // Used by several maps, or it is not known by which
+        folder("Maps/Shared", "City(_.*)?|FieldSkin_.*|FutureStadium_.*|FutureTech(_.*)?|Grass(_.*)?|Phill_Stadium|Pong_.*|Proto_.*"
+            "|Side_BPW(_.*)?|Stadiums?_.*|Tyler_Test"),
+        folder("GFX", "GFX_.*|UI_.*"),
+        folder("Audio", "SFX_.*|CrowdActor"),
+        folder("Effects", "FX.*|.*_FX|.*Effects|EffectsMaps|ViralFX|Buff_.*|Supersonic_.*|LensFlares(_.*)?|General_Parents|Portal_Parent"
+            "|ItemsMode|Knockout"),
+        folder("Cars", "Chassis_.*|Vehicle_.*|CarColors|HandlingPresets|IntroCarTemplates|Engine_Incinerator(_.*)?|Trophy_Textures"),
+        folder("Wheels", "Rim_.*|Tire_.*"),
+        folder("Boosts", "Parent_Boost_.*"),
+        folder("PaintFinishes", "Detail_.*"),
+    };
+    return instance;
+}
+
+// The first category of the package, or an empty string
+QString categoryOf(const QString& package) {
+    const quint32 categories = categoriesOf(package);
+    for (int i = 0; i < packageCategories().size(); ++i) {
+        if (categories & (1u << i)) {
+            return packageCategories()[i].name;
+        }
+    }
+    return QString();
+}
+
 }
 
 // Checked with the names of all packages and the slots of all items, as of December 2026. A few
@@ -98,12 +143,7 @@ bool isIgnored(const QString& package) {
 
 QString folderOf(const QString& package) {
     // The first category counts, so the sounds of a map are with the map
-    const quint32 categories = categoriesOf(package);
-    int first = 0;
-    while (first < packageCategories().size() && !(categories & (1u << first))) {
-        ++first;
-    }
-    const QString category = first < packageCategories().size() ? packageCategories()[first].name : QString();
+    const QString category = categoryOf(package);
 
     // The preview images of maps are in no category. All packages of a map start with the same word
     if (category == "Maps" || package.endsWith("_MapImage_SF", Qt::CaseInsensitive)) {
@@ -125,4 +165,15 @@ QString folderOf(const QString& package) {
         }
     }
     return "Misc";
+}
+
+QString folderOfPart(const QString& package) {
+    for (const PartFolder& folder : partFolders()) {
+        if (folder.pattern.match(package).hasMatch()) {
+            return folder.name;
+        }
+    }
+    // Items have the same names as in files, except for the ending. Without it, they would be taken for maps
+    const QString category = categoryOf(package + "_SF");
+    return category.isEmpty() ? "Misc" : QString(category).remove(' ');
 }

@@ -30,9 +30,13 @@ name. Existing Dummy Assets are replaced. The game's own packages are never over
 ### Folders
 
 The packages are sorted into subfolders of the output folder, with the same categories as the filters: `Cars`, `Boosts`,
-`GoalExplosions` and so on. `Core` contains the packages from `Startup` and `TAGame`. Maps have one folder each, such as
-`Maps\BeckwithPark`, which also contains their sounds and preview images. Maps that the plugin does not know have a folder with
-the first word of their name. Menus are in `GFX`, game modes in `GameInfo`, and everything else is in `Misc`.
+`GoalExplosions` and so on. Maps have one folder each, such as `Maps\BeckwithPark`, which also contains their sounds and
+preview images. Maps that the plugin does not know have a folder with the first word of their name. Menus are in `GFX`, game
+modes in `GameInfo`, and everything else is in `Misc`.
+
+The packages from inside `Startup` and `TAGame` are sorted into the same folders. Assets of several maps are in `Maps\Shared`,
+and effects in `Effects`. `Core` only contains the packages that the whole game depends on, such as `PhysicalMaterials`,
+`Archetypes` and `ProductsDB`.
 
 UDK finds packages in all subfolders of `Content` by their names, so each package must only exist once. When a package is
 generated, an older one directly in the output folder is deleted. If there is one in another subfolder, it is kept, and the
@@ -82,8 +86,8 @@ report contains the number of these references.
 Many packages that the game's assets refer to have no file of their own, such as `PhysicalMaterials`, `PostProcess`,
 `FX_Textures` and `FXActorEvents`. The game stores their contents in `Startup` and `TAGame`, and UDK reports that it cannot
 find them. Both are listed in the **Core** category. The plugin splits them into about 340 packages with the original names and
-saves these in the folder `Core`. Generate them once before opening maps or other Dummy Assets in UDK, and again after game
-updates.
+sorts these into the [folders](#folders). Generate them once before opening maps or other Dummy Assets in UDK, and again after
+game updates.
 
 - Some packages are divided between `Startup`, `TAGame` and `ProjectX`. They are always merged, so it does not matter which one
   is generated first.
