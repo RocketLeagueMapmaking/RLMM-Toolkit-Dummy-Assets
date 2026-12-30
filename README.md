@@ -36,7 +36,7 @@ modes in `GameInfo`, and everything else is in `Misc`.
 
 The packages from inside `Startup` and `TAGame` are sorted into the same folders. Assets of several maps are in `Maps\Shared`,
 and effects in `Effects`. `Core` only contains the packages that the whole game depends on, such as `PhysicalMaterials`,
-`Archetypes` and `ProductsDB`.
+`Archetypes` and `Vehicle_Shared`.
 
 UDK finds packages in all subfolders of `Content` by their names, so each package must only exist once. When a package is
 generated, an older one directly in the output folder is deleted. If there is one in another subfolder, it is kept, and the
@@ -85,13 +85,15 @@ report contains the number of these references.
 
 Many packages that the game's assets refer to have no file of their own, such as `PhysicalMaterials`, `PostProcess`,
 `FX_Textures` and `FXActorEvents`. The game stores their contents in `Startup` and `TAGame`, and UDK reports that it cannot
-find them. Both are listed in the **Core** category. The plugin splits them into about 340 packages with the original names and
+find them. Both are listed in the **Core** category. The plugin splits them into about 310 packages with the original names and
 sorts these into the [folders](#folders). Generate them once before opening maps or other Dummy Assets in UDK, and again after
 game updates.
 
 - Some packages are divided between `Startup`, `TAGame` and `ProjectX`. They are always merged, so it does not matter which one
   is generated first.
 - Packages that are also part of UDK are skipped, such as `EngineMaterials`, because UDK needs its own version of them.
+- The item collections `Pack_...` are skipped because they are empty, and so are the lists `ProductsDB`, `ProductPaint` and
+  `ProductSpecialEdition`, which only have names and settings of items. References to them are set to None.
 
 Thumbnail packages, which end in `_T_SF`, and unreleased items with random names are not listed.
 

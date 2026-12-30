@@ -64,8 +64,9 @@ const QList<PartFolder>& partFolders() {
     };
     static const QList<PartFolder> instance = {
         // Settings, lists and materials that everything else depends on
-        folder("Core", "Archetypes|Bots|CameraShakes|CertifiedStat|CustomColors|DLCPacks|ESportsTeamDatabase|LightCurveTypes|MapList"
-            "|PhysicalMaterials|PostProcess|Product(Paint|Slots|SpecialEdition|sDB)|StatEvents|ThumbnailRenderer(s|_Assets)|XPManager"),
+        folder("Core", "Archetypes|Bots|CameraShakes|CarColors|CertifiedStat|CrowdActor|CustomColors|DLCPacks|ESportsTeamDatabase|HandlingPresets"
+            "|IntroCarTemplates|LightCurveTypes|MapList|PhysicalMaterials|PostProcess|ProductSlots|StatEvents"
+            "|ThumbnailRenderer(s|_Assets)|Trophy_Textures|Vehicle_(Parent_Materials|Parent_Textures|Shared)|XPManager"),
         folder("Maps/Arc", "SpaceStation_.*"),
         folder("Maps/ChampionField", "CS_.*|Stadium_ChampField_.*"),
         folder("Maps/Deadeye", "Outlaw_.*"),
@@ -75,10 +76,10 @@ const QList<PartFolder>& partFolders() {
         folder("Maps/Shared", "City(_.*)?|FieldSkin_.*|FutureStadium_.*|FutureTech(_.*)?|Grass(_.*)?|Phill_Stadium|Pong_.*|Proto_.*"
             "|Side_BPW(_.*)?|Stadiums?_.*|Tyler_Test"),
         folder("GFX", "GFX_.*|UI_.*"),
-        folder("Audio", "SFX_.*|CrowdActor"),
+        folder("Audio", "SFX_.*"),
         folder("Effects", "FX.*|.*_FX|.*Effects|EffectsMaps|ViralFX|Buff_.*|Supersonic_.*|LensFlares(_.*)?|General_Parents|Portal_Parent"
             "|ItemsMode|Knockout"),
-        folder("Cars", "Chassis_.*|Vehicle_.*|CarColors|HandlingPresets|IntroCarTemplates|Engine_Incinerator(_.*)?|Trophy_Textures"),
+        folder("Cars", "Chassis_.*|Vehicle_.*|Engine_Incinerator(_.*)?"),
         folder("Wheels", "Rim_.*|Tire_.*"),
         folder("Boosts", "Parent_Boost_.*"),
         folder("PaintFinishes", "Detail_.*"),

@@ -36,6 +36,8 @@ def sections(r, offset):
 
 def same(a, b, exists):
     """Whether two values are the same, if what isn't in the result counts as none."""
+    if isinstance(a, list) and a and all(x is None or isinstance(x, Ref) for x in a) and isinstance(b, tuple) and b[0] == "raw":
+        return b[1] == len(a) and not any(b[2]) and not any(x and exists(x) for x in a)      # a list with only None
     if isinstance(a, Ref): return b == a if exists(a) else b is None
     if isinstance(a, list) and isinstance(b, list):
         if a and isinstance(a[0], tuple) and hasattr(a[0], "tag"): return not compare(a, b, exists)

@@ -61,6 +61,14 @@ bool isUdkPackage(const std::string& title) {
     return names.contains(name) || name.starts_with("engine_materialfunctions") || name.starts_with("editor");
 }
 
+// Packages of Startup and TAGame that are of no use in maps: collections of items, which are empty, and the lists of all
+// items, paints and editions, which only have names and settings. ProductSlots is not one of them. It has icons, and the
+// assets of car bodies and wheels are based on it
+bool isOmitted(const std::string& title) {
+    const std::string name = lower(title);
+    return name.starts_with("pack_") || name == "productpaint" || name == "productsdb" || name == "productspecialedition";
+}
+
 // The top level group that an object is in, or null. In the game's packages, it stands for another package
 const Object* groupOf(const Package& package, const Object& object) {
     const Object* top = &object;
@@ -215,7 +223,7 @@ private:
         i.object = &o;
         if (mSplit) {
             const std::string group = groupTitle(mPackage, o);
-            if (group.empty() || isUdkPackage(group)) {
+            if (group.empty() || isUdkPackage(group) || isOmitted(group)) {
                 return drop(i, "");
             }
         }
@@ -486,7 +494,7 @@ private:
             return reference < 0 ? isImportable(reference) : mItems[static_cast<std::size_t>(reference) - 1].kept;
         }
         const std::string path = lower(fullPath(*mPackage.object(reference))), title = path.substr(0, path.find('.'));
-        return title != path
+        return title != path && !isOmitted(title)
             && (mSplit->objects.contains(keyOf(mPackage, *mPackage.object(reference))) || isUdkPackage(title)
                 || (!groupOf(mPackage, *mPackage.object(reference)) && reference < 0 && !mSplit->titles.contains(title)));
     }
@@ -1072,7 +1080,8 @@ bool isGrouped(const Package& package, const Object& object) {
 }
 
 bool isSplitOff(const Package& package, const Object& object) {
-    return isGrouped(package, object) && !isUdkPackage(groupTitle(package, object));
+    const std::string title = groupTitle(package, object);
+    return isGrouped(package, object) && !isUdkPackage(title) && !isOmitted(title);
 }
 
 std::string groupTitle(const Package& package, const Object& object) {
