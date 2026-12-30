@@ -381,6 +381,25 @@ Mesh boxMesh(Bounds& b, const std::vector<std::int32_t>& materials) {
     return boxes(b, materials);
 }
 
+Mesh invisibleMesh(const Bounds& b, const std::vector<std::int32_t>& materials) {
+    Mesh mesh;
+    mesh.uvSets = 2;    // as in a box, for the light map
+    for (const std::int32_t material : materials) {
+        const auto first = static_cast<std::uint32_t>(mesh.vertices.size());
+        Mesh::Vertex v;
+        v.position = b.origin;
+        v.tangent = { 255, 128, 128, 128 };
+        v.normal = { 128, 128, 255, 255 };
+        mesh.vertices.insert(mesh.vertices.end(), 3, v);
+        mesh.triangles.push_back({ first, first + 1, first + 2 });
+        Mesh::Section& s = mesh.sections.emplace_back();
+        s.material = material;
+        s.collision = s.oldCollision = 0;
+        s.triangles = 1;
+    }
+    return mesh;
+}
+
 Mesh simplify(const Mesh& mesh, std::size_t maxVertices) {
     if (mesh.vertices.size() <= maxVertices && mesh.triangles.size() <= 2 * maxVertices) {
         return mesh;

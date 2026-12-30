@@ -30,7 +30,7 @@ name. Existing Dummy Assets are replaced. The game's own packages are never over
 
 | Preset | Meshes | Textures |
 |---|---|---|
-| Name Only | No faces and no material slots | No pixels |
+| Name Only | Invisible, but with all material slots | No pixels |
 | Bounding Box | A box with the original bounds | One pixel of the average color |
 | Simplified | At most 256 vertices | At most 64 pixels per side |
 | Full Quality | Complete | Largest version available |

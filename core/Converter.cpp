@@ -489,7 +489,7 @@ private:
         std::vector<std::int32_t> materials;
         for (Mesh::Section& s : source.mesh.sections) {
             s.material = resolve(s.material);
-            if (!s.material && mOptions.maxVertices != NO_FACES) {
+            if (!s.material) {
                 s.material = placedMaterial(i, materials.size());
             }
             materials.push_back(s.material);
@@ -500,8 +500,8 @@ private:
 
         Mesh mesh = reduce(i, source.mesh, error);
         const bool isOriginal = !mesh.triangles.empty();
-        if (mOptions.maxVertices != NO_FACES && !isOriginal) {
-            mesh = boxMesh(source.bounds, materials);
+        if (!isOriginal) {
+            mesh = mOptions.maxVertices == NO_FACES ? invisibleMesh(source.bounds, materials) : boxMesh(source.bounds, materials);
         }
 
         const bool keepsCollision = mOptions.maxVertices == UNLIMITED && isOriginal;
@@ -531,7 +531,7 @@ private:
                 error = "no triangles";
             }
         }
-        if (!error.empty() && mOptions.maxVertices != NO_FACES) {
+        if (!error.empty()) {
             problem(i, (mOptions.maxVertices > 0 ? "replaced with a box: " : "materials could not be read, one empty slot used instead: ") + error);
         }
         return mesh;

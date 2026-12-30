@@ -94,9 +94,9 @@ def check_mesh(old, new, o, n, offset, limit):
         if was != "None" and str(now) == was: continue
         if now is None and not any(m in {(x.cls, x.path) for x in new.exports} for m in choice): continue
         if now is None or choice[now.cls, now.path] != max(choice.values(), default=1): wrong(n, f"slot {k} was {was}, is {now}, placed with {dict(choice)}")
-    if limit != "0" and len(parts) != max(len(materials), 1): wrong(n, "another number of materials")
+    if len(parts) != max(len(materials), 1): wrong(n, "another number of materials")
     at, frames, colors, triangles = geometry(r)
-    if limit == "0" and (parts or at or triangles): wrong(n, "has faces")
+    if limit == "0" and (len(triangles) != len(parts) or tree or any(s[5] for s in parts) or any(abs(a - b) > 1e-3 * max(1, abs(a)) for v in at for a, b in zip(v, bounds))): wrong(n, "isn't invisible")
     if limit.isdigit() and len(at) > int(limit) and 3 * len(parts) <= int(limit): wrong(n, f"{len(at)} vertices are too many")
     if original and (limit == "all" or len(original[0]) <= int(limit)):
         used = sum(s[2] for s in want[5])
@@ -126,6 +126,7 @@ def check_mesh(old, new, o, n, offset, limit):
         a, b, c = (at[i] for i in t); u, v = [b[k] - a[k] for k in range(3)], [c[k] - a[k] for k in range(3)]
         cross = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; size = math.hypot(*cross)
         normal = [x / 127.5 - 1 for x in frames[t[0]][4:7]]; middle = [(bounds[k] - a[k]) for k in range(3)]
+        if size == 0 and limit == "0": continue
         if size == 0 and not original: wrong(n, "a triangle without an area"); continue
         if not original and sum(-x / size * y for x, y in zip(cross, normal)) < 0.98: wrong(n, "a triangle faces away from its normal")
         got = raw.unpack("9f"); raw.skip(372 - 36)

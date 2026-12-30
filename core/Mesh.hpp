@@ -47,6 +47,10 @@ struct Mesh {
 // The bounds are changed to those of the box if they are too thin for one
 Mesh boxMesh(Bounds& bounds, const std::vector<std::int32_t>& materials);
 
+// Nothing to see, but every material slot exists: one triangle without an area for each, in the middle of the bounds.
+// UDK has not been tested with sections that have no triangle at all
+Mesh invisibleMesh(const Bounds& bounds, const std::vector<std::int32_t>& materials);
+
 // Leaves at most that many vertices, and at most twice as many triangles. Every section keeps at least one triangle. If
 // there are too many sections for that, the result is empty.
 Mesh simplify(const Mesh& mesh, std::size_t maxVertices);

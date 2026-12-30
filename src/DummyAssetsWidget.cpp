@@ -47,7 +47,7 @@ struct Quality {
     int maxVertices, maxTexture;    // See dummyassets::Options
 };
 const Quality QUALITIES[] = {
-    { "Name Only", "Meshes without faces and textures without pixels", dummyassets::NO_FACES, dummyassets::NO_PIXELS },
+    { "Name Only", "Invisible meshes with their materials, and textures without pixels", dummyassets::NO_FACES, dummyassets::NO_PIXELS },
     { "Bounding Box", "Meshes are boxes, and textures are one pixel of their average color", dummyassets::BOXES, 1 },
     { "Simplified", "Meshes have at most 256 vertices, and textures at most 64 pixels per side", 256, 64 },
     { "Full Quality", "Complete meshes and the largest textures available", dummyassets::UNLIMITED, dummyassets::UNLIMITED },

@@ -171,7 +171,8 @@ std::size_t meshSize(const PackageContent::MeshSize& mesh, const Options& option
         return std::max(box, maxMeshSize(vertices, triangles, mesh.sections, mesh.uvSets, mesh.fullPrecision, mesh.hasColors));
     };
     if (options.maxVertices == NO_FACES) {
-        return maxMeshSize(0, 0, 0, 1, false, false);
+        const std::size_t slots = std::max<std::size_t>(mesh.sections, 1);
+        return maxMeshSize(3 * slots, slots, slots, 2, false, false);
     }
     if (options.maxVertices == BOXES) {
         return box;
