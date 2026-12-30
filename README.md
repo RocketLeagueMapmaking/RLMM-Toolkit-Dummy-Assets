@@ -155,6 +155,32 @@ be read. Read errors usually indicate that a game update has changed the package
 
 `RLMMInterface.hpp` must not be modified. It must match the version in RLMM Toolkit.
 
+## Use from other plugins
+
+Other plugins can generate packages, without including or linking anything. They find this plugin by its ID `DummyAssets` with
+the toolkit's `findPlugin`, and its methods and signals by name:
+
+```cpp
+connect(dummyAssets, SIGNAL(generationProgress(int, int)), this, SLOT(onProgress(int, int)));
+connect(dummyAssets, SIGNAL(generationFinished(int, QStringList, QString, bool)), this, SLOT(onFinished(int, QStringList, QString, bool)));
+
+QString error;
+const bool isSupported = QMetaObject::invokeMethod(dummyAssets, "generatePackages", Q_RETURN_ARG(QString, error),
+    Q_ARG(QStringList, packages), Q_ARG(QString, corePackagesFolder), Q_ARG(QString, outputFolder), Q_ARG(QString, "Simplified"));
+```
+
+| Method | Purpose |
+|---|---|
+| `QStringList categoryNames()` | The categories of the filter |
+| `QStringList qualityNames()` | The quality presets, without Custom |
+| `QStringList packagesIn(folder, categories)` | The files in a folder that belong to the categories and can contain assets |
+| `QString generatePackages(packages, corePackagesFolder, outputFolder, quality)` | Generates packages |
+| `void cancelGeneration()` | Cancels it |
+
+The returned text of `generatePackages` is empty if it has started. Otherwise, it contains the reason and can be displayed.
+`generationFinished` always follows a start. It has the number of packages, the failures with their reasons, the summary that
+the tab displays, and whether it was canceled. Only one run is possible at a time, including that of the tab.
+
 ## Build
 
 meshoptimizer is a submodule. Download it once after cloning:
