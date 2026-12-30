@@ -92,10 +92,12 @@ game updates.
 - Some packages are divided between `Startup`, `TAGame` and `ProjectX`. They are always merged, so it does not matter which one
   is generated first.
 - Packages that are also part of UDK are skipped, such as `EngineMaterials`, because UDK needs its own version of them.
-- The item collections `Pack_...` are skipped because they are empty, and so are the lists `ProductsDB`, `ProductPaint` and
-  `ProductSpecialEdition`, which only have names and settings of items. References to them are set to None.
+- The item collections `Pack_...` are skipped because they are empty, and so are `ProductsDB`, `ProductPaint`,
+  `ProductSpecialEdition`, `DLCPacks`, `Bots` and `IntroCarTemplates`, which only have names and settings of items. References
+  to them are set to None.
 
-Thumbnail packages, which end in `_T_SF`, and unreleased items with random names are not listed.
+Thumbnail packages, which end in `_T_SF`, item collections, which start with `Pack_`, and unreleased items with random names
+are not listed.
 
 ### Report
 

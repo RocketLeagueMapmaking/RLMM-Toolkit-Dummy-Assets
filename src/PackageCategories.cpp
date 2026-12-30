@@ -64,8 +64,8 @@ const QList<PartFolder>& partFolders() {
     };
     static const QList<PartFolder> instance = {
         // Settings, lists and materials that everything else depends on
-        folder("Core", "Archetypes|Bots|CameraShakes|CarColors|CertifiedStat|CrowdActor|CustomColors|DLCPacks|ESportsTeamDatabase|HandlingPresets"
-            "|IntroCarTemplates|LightCurveTypes|MapList|PhysicalMaterials|PostProcess|ProductSlots|StatEvents"
+        folder("Core", "Archetypes|CameraShakes|CarColors|CertifiedStat|CrowdActor|CustomColors|ESportsTeamDatabase|HandlingPresets"
+            "|LightCurveTypes|MapList|PhysicalMaterials|PostProcess|ProductSlots|StatEvents"
             "|ThumbnailRenderer(s|_Assets)|Trophy_Textures|Vehicle_(Parent_Materials|Parent_Textures|Shared)|XPManager"),
         folder("Maps/Arc", "SpaceStation_.*"),
         folder("Maps/ChampionField", "CS_.*|Stadium_ChampField_.*"),
@@ -137,8 +137,8 @@ quint32 categoriesOf(const QString& package) {
 }
 
 bool isIgnored(const QString& package) {
-    // Such as p04e1b65ee30c8b03b566_SF
-    static const QRegularExpression pattern("(_T_SF|^p[0-9a-f]{20}_SF)$", QRegularExpression::CaseInsensitiveOption);
+    // Such as p04e1b65ee30c8b03b566_SF. The items of a pack have their own packages
+    static const QRegularExpression pattern("(_T_SF|^Pack_.*_SF|^p[0-9a-f]{20}_SF)$", QRegularExpression::CaseInsensitiveOption);
     return pattern.match(package).hasMatch();
 }
 

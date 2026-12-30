@@ -61,12 +61,13 @@ bool isUdkPackage(const std::string& title) {
     return names.contains(name) || name.starts_with("engine_materialfunctions") || name.starts_with("editor");
 }
 
-// Packages of Startup and TAGame that are of no use in maps: collections of items, which are empty, and the lists of all
-// items, paints and editions, which only have names and settings. ProductSlots is not one of them. It has icons, and the
-// assets of car bodies and wheels are based on it
+// Packages of Startup and TAGame that are of no use in maps: collections of items, which are empty, and lists of items,
+// paints, editions, bots and DLC, which only have names and settings. ProductSlots is not one of them. It has icons, and
+// the assets of car bodies and wheels are based on it
 bool isOmitted(const std::string& title) {
+    static const std::set<std::string> names = { "bots", "dlcpacks", "introcartemplates", "productpaint", "productsdb", "productspecialedition" };
     const std::string name = lower(title);
-    return name.starts_with("pack_") || name == "productpaint" || name == "productsdb" || name == "productspecialedition";
+    return names.contains(name) || name.starts_with("pack_");
 }
 
 // The top level group that an object is in, or null. In the game's packages, it stands for another package

@@ -17,7 +17,7 @@ const QList<PackageCategory>& packageCategories();
 // several, such as the sounds of a map, or in none. The name is that of the file, without .upk.
 quint32 categoriesOf(const QString& package);
 
-// Thumbnails, and unreleased items with random names. They are of no use in maps
+// Thumbnails, item packs, which are empty, and unreleased items with random names. They are of no use in maps
 bool isIgnored(const QString& package);
 
 // Where the package belongs in the output folder, such as "Boosts" or "Maps/BeckwithPark". The folders have the names of
