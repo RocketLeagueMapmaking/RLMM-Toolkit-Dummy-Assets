@@ -16,7 +16,8 @@ placeholder meshes and reduced textures.
 ## Usage
 
 1. Select the folder containing the packages. By default, it is the output folder of RLUPKTool.
-2. Check the packages to generate Dummy Assets from.
+2. Check the packages to generate Dummy Assets from. The buttons above the list filter it by category, and **Check all**
+   applies to the displayed packages.
 3. Select the output folder, then click **Generate**.
 
 The generated packages have the names of the original packages without `_decrypted`, because UDK identifies packages by file
@@ -70,6 +71,7 @@ be read. Read errors usually indicate that a game update has changed the package
   To support another class with binary data, add it to `rebuilds()` and `writeContent()` in `Converter.cpp`.
 
 - `src/DummyAssetsWidget.cpp`: the tab.
+- `src/PackageCategories.cpp`: the categories of the filter, which are the same as in RLUPKTool.
 - `src/DummyAssets.cpp`: the plugin interface loaded by the toolkit.
 - `include/PluginManifest.hpp`: the plugin's name, author and other metadata. The version is set by the build from the
   release tag.

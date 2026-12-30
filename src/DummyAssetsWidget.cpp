@@ -23,6 +23,7 @@
 
 #include "Generator.hpp"
 #include "icons.hpp"
+#include "PackageCategories.hpp"
 #include "PackageCheck.hpp"
 #include "PluginManifest.hpp"
 
@@ -33,7 +34,11 @@ Q_LOGGING_CATEGORY(pluginLog, PluginManifest::ID)
 
 enum Column { PackageColumn, SizeColumn, ResultColumn };
 
-const int FILE_ROLE = Qt::UserRole;    // In the package column: the name of the file
+// In the package column
+const int FILE_ROLE = Qt::UserRole;
+const int CATEGORIES_ROLE = Qt::UserRole + 1;
+
+const int CATEGORIES_PER_ROW = 7;
 
 const int TEXTURE_SIZES[] = { 64, 128, 256, 512, 1024 };
 const int DEFAULT_TEXTURE_SIZE = 128;
@@ -189,8 +194,33 @@ QGroupBox* DummyAssetsWidget::createPackagesBox() {
     auto* layout = new QVBoxLayout(box);
     layout->addLayout(createFolderRow(mFolderEdit, mFolderButton));
     layout->addLayout(filter);
+    layout->addLayout(createCategoryButtons());
     layout->addWidget(&mPackages, 1);
     return box;
+}
+
+// Any number of them can be on. Without any, all categories are shown.
+QVBoxLayout* DummyAssetsWidget::createCategoryButtons() {
+    auto* rows = new QVBoxLayout();
+    rows->setSpacing(0);
+    QHBoxLayout* row = nullptr;
+    for (const PackageCategory& category : packageCategories()) {
+        if (mCategoryButtons.size() % CATEGORIES_PER_ROW == 0) {
+            row = new QHBoxLayout();
+            row->setSpacing(0);
+            row->setAlignment(Qt::AlignLeft);
+            rows->addLayout(row);
+        }
+        auto* button = new QPushButton(toolkitIcon(category.icon), category.name);
+        button->setCheckable(true);
+        connect(button, &QPushButton::toggled, this, [this, button](bool on) {
+            button->setDefault(on);    // The toolkit makes these green
+            applyFilter();
+            });
+        row->addWidget(button);
+        mCategoryButtons.append(button);
+    }
+    return rows;
 }
 
 // Packages do not contain the types of their arrays, so the generator needs the game's class declarations. They are
@@ -241,6 +271,7 @@ void DummyAssetsWidget::listPackages() {
         auto* item = new QTreeWidgetItem({ title, QLocale().formattedDataSize(file.size(), 1), result });
         item->setCheckState(PackageColumn, checked);
         item->setData(PackageColumn, FILE_ROLE, file.absoluteFilePath());
+        item->setData(PackageColumn, CATEGORIES_ROLE, categoriesOf(title));
         item->setToolTip(PackageColumn, path);
         item->setTextAlignment(SizeColumn, Qt::AlignRight | Qt::AlignVCenter);
         items.append(item);
@@ -255,9 +286,18 @@ void DummyAssetsWidget::listPackages() {
 }
 
 void DummyAssetsWidget::applyFilter() {
+    quint32 categories = 0;
+    for (int i = 0; i < mCategoryButtons.size(); ++i) {
+        if (mCategoryButtons[i]->isChecked()) {
+            categories |= 1u << i;
+        }
+    }
+
     for (int i = 0; i < mPackages.topLevelItemCount(); ++i) {
         QTreeWidgetItem* item = mPackages.topLevelItem(i);
-        item->setHidden(!item->text(PackageColumn).contains(mFilterEdit.text(), Qt::CaseInsensitive));
+        const bool nameMatches = item->text(PackageColumn).contains(mFilterEdit.text(), Qt::CaseInsensitive);
+        const bool categoryMatches = categories == 0 || (item->data(PackageColumn, CATEGORIES_ROLE).toUInt() & categories);
+        item->setHidden(!nameMatches || !categoryMatches);
     }
 }
 

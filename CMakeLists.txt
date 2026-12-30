@@ -18,11 +18,13 @@ add_library(DummyAssets MODULE
     include/DummyAssets.hpp
     include/DummyAssetsWidget.hpp
     include/icons.hpp
+    include/PackageCategories.hpp
     include/PluginManifest.hpp
     include/RLMMInterface.hpp
     src/DummyAssets.cpp
     src/DummyAssetsWidget.cpp
     src/icons.cpp
+    src/PackageCategories.cpp
 )
 target_include_directories(DummyAssets PRIVATE include)
 target_compile_definitions(DummyAssets PRIVATE PLUGIN_VERSION="${PLUGIN_VERSION}")

@@ -9,6 +9,7 @@
 #include <QStringList>
 #include <QThread>
 #include <QTreeWidget>
+#include <QVBoxLayout>
 #include <QWidget>
 
 #include <filesystem>
@@ -32,6 +33,7 @@ signals:
 
 private:
     QGroupBox* createPackagesBox();
+    QVBoxLayout* createCategoryButtons();
     QGroupBox* createOutputBox();
 
     void findDeclarations();
@@ -54,6 +56,7 @@ private:
     QLineEdit mFilterEdit;
     QPushButton mCheckButton;
     QPushButton mUncheckButton;
+    QList<QPushButton*> mCategoryButtons;
     QTreeWidget mPackages;
     std::vector<std::filesystem::path> mDeclarations;    // The Core UPKs. Empty if they were not found
 
