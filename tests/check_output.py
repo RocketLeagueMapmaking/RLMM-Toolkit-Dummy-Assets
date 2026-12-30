@@ -237,6 +237,15 @@ def check_material(old, new, o, n, nodes):
     return {k: v.rsplit(".", 1)[-1] for k, v in inputs.items()}
 
 
+SCRIPTS = {"core", "engine", "gfxui", "akaudio", "projectx", "tagame"}
+
+
+def importable(p, i, scripts=()):
+    """The game has imports inside of exports. UDK can't have them."""
+    while i and i.index < 0: i = p.object(i.outer)
+    return not i or i.name.lower() in scripts
+
+
 def main(original, result, limit=128, vertices="box"):
     old, new = (Package(Path(f).read_bytes()) for f in (original, result)); offset = not old.licensee; limit = 1 << 30 if limit == "all" else int(limit); mesh = MESH - {"LightMapCoordinateIndex"} if vertices not in ("box", "0") else MESH
     if vertices == "all": mesh = {"LODInfo"}
@@ -247,12 +256,15 @@ def main(original, result, limit=128, vertices="box"):
         if e.offset != end: wrong(e, "a gap in the file")
         end = e.offset + e.size
     if end != len(new.data): problems.append("the file doesn't end after the last object")
-    before = {Ref(o.cls, o.path): o for o in old.exports}; after = {Ref(o.cls, o.path): o for o in new.exports}; outside = {Ref(i.cls, i.path) for i in old.imports}
+    before = {Ref(o.cls, o.path): o for o in old.exports}; after = {Ref(o.cls, o.path): o for o in new.exports}; outside = {Ref(i.cls, i.path) for i in old.imports if importable(old, i, SCRIPTS)}
+    for i in new.imports:
+        if not importable(new, i): problems.append(f"{i.path} is an import inside of an export, which makes UDK crash")
     exists = lambda ref: ref in after or ref in outside; counts = Counter(); previews = Counter()
     for key, n in after.items():
         counts[n.cls] += 1; o = before.get(key)
         try: props, r = new.read(n)
         except Broken as e: wrong(n, e); continue
+        if not n.class_index: wrong(n, "has no class")
         if not o:
             if n.name not in ("DummyPreview", "DummyParameters"): wrong(n, "isn't in the original")
             continue

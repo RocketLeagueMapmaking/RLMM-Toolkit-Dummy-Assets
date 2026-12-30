@@ -16,7 +16,7 @@ pack = struct.pack
 FIELDS = {"Vector": "XYZ", "LinearColor": "RGBA", "Color": "BGRA", "Vector2D": "XY", "Vector4": "XYZW", "Quat": "XYZW", "Guid": "ABCD", "IntPoint": "XY"}
 # What the tool asks about: which class is based on which
 BASES = {"Texture2D": "Texture", "TextureCube": "Texture", "TextureRenderTarget": "Texture", "TextureRenderTarget2D": "TextureRenderTarget",
-         "TextureRenderTargetCube": "TextureRenderTarget", "LightMapTexture2D": "Texture2D", "ShadowMapTexture2D": "Texture2D", "Texture": "Surface",
+         "TextureRenderTargetCube": "TextureRenderTarget", "Texture": "Surface",
          "ScriptedTexture": "TextureRenderTarget2D", "TeamColorScriptedTexture_TA": "ScriptedTexture",
          "Material": "MaterialInterface", "DecalMaterial": "Material", "MaterialInstance": "MaterialInterface", "MaterialInstanceConstant": "MaterialInstance",
          "MaterialInterface": "Surface", "MaterialExpressionStaticSwitchParameter": "MaterialExpressionStaticBoolParameter", "MaterialExpressionStaticBoolParameter": "MaterialExpressionParameter",
@@ -41,6 +41,10 @@ def kind_of(values):
     return "NameProperty" if all(isinstance(i, str) for i in items) else None
 
 
+# Only exist in C++, so the game's script packages don't have them, either
+NATIVE = {"StaticMesh", "FracturedStaticMesh", "Level", "World", "Model", "Polys", "NavigationMeshBase", "LightMapTexture2D", "ShadowMapTexture2D", "ShadowMap1D", "ShadowMap2D"}
+
+
 class World:
     def __init__(self):
         self.arrays = {}                                # {owner: {name: [values]}}
@@ -59,7 +63,7 @@ class World:
 
     def add(self, package):
         for i in package.imports:
-            if i.cls == "Class" and i.outer: self.classes[i.name] = package.object(i.outer).name.lower()
+            if i.cls == "Class" and i.outer and i.name not in NATIVE: self.classes[i.name] = package.object(i.outer).name.lower()
         for o in package.exports:
             if not o.class_index or not o.size: continue
             try: props, _ = package.read(o)
@@ -135,7 +139,7 @@ def main(output, *paths):
     structs = {s: [(f, {"f": "FloatProperty", "i": "IntProperty", "I": "IntProperty", "B": "ByteProperty"}[PACKED[s][-1]], 1) for f in fields] for s, fields in FIELDS.items()}
     structs |= {"Rotator": [(f, "IntProperty", 1) for f in ("Pitch", "Yaw", "Roll")], "Plane": [("W", "FloatProperty", 1)], "Matrix": [(f, ("StructProperty", "Plane"), 1) for f in ("XPlane", "YPlane", "ZPlane", "WPlane")],
                 "Box": [("Min", ("StructProperty", "Vector"), 1), ("Max", ("StructProperty", "Vector"), 1), ("IsValid", "ByteProperty", 1)]}
-    packed = set(structs); structs |= {s: variables(s) for s in world.arrays if s not in world.classes}
+    packed = set(structs); structs |= {s: variables(s) for s in world.arrays if s not in world.classes and s not in NATIVE}
 
     files = {p: Script(titles.get(p, p), licensee) for p in {*world.classes.values(), "core"}}; core = files["core"]
     refs = {s: core.reserve("ScriptStruct", 0, s) for s in structs}

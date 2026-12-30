@@ -59,6 +59,9 @@ removed objects are set to None.
 The node `DummyParameters` connects all parameters of a material to an unused input. UDK's material instance editor only
 lists connected parameters.
 
+The game's packages also refer to objects that are only in groups of other packages, such as `Startup`. UDK cannot find these
+objects by their names, so such references are set to None, and the report contains their number.
+
 ### Report
 
 `report.txt` in the output folder lists the removed objects of each package with the reason, and everything that could not

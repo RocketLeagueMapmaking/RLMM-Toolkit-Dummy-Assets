@@ -184,6 +184,25 @@ bool Schema::hasPackage(const std::string& title) const {
     return false;
 }
 
+// Classes of Engine that only exist in C++, so that no package declares them. None of them has arrays that matter here
+constexpr struct {
+    const char *name, *super;
+} NATIVE_CLASSES[] = {
+    { "StaticMesh", "Core.Object" },
+    { "FracturedStaticMesh", "Engine.StaticMesh" },
+    { "LevelBase", "Core.Object" },
+    { "Level", "Engine.LevelBase" },
+    { "PendingLevel", "Engine.LevelBase" },
+    { "World", "Core.Object" },
+    { "Model", "Core.Object" },
+    { "Polys", "Core.Object" },
+    { "NavigationMeshBase", "Core.Object" },
+    { "LightMapTexture2D", "Engine.Texture2D" },
+    { "ShadowMapTexture2D", "Engine.Texture2D" },
+    { "ShadowMap1D", "Core.Object" },
+    { "ShadowMap2D", "Core.Object" },
+};
+
 const Struct* Schema::find(const std::string& path) {
     const std::string key = lower(path);
     if (auto it = mDecoded.find(key); it != mDecoded.end()) {
@@ -191,6 +210,15 @@ const Struct* Schema::find(const std::string& path) {
     }
     const auto place = mPlaces.find(key);
     if (place == mPlaces.end()) {
+        for (const auto& [name, super] : NATIVE_CLASSES) {
+            if (key == lower(std::string("Engine.") + name)) {
+                auto cls = std::make_unique<Struct>();
+                cls->name = name;
+                cls->path = std::string("Engine.") + name;
+                cls->super = super;
+                return (mDecoded[key] = std::move(cls)).get();
+            }
+        }
         return nullptr;
     }
     try {

@@ -23,6 +23,8 @@ constexpr struct {
     { "LightMapTexture2D", "Lightmaps" },
     { "ShadowMapTexture2D", "Lightmaps" },
     { "ShadowMap1D", "Lightmaps" },
+    { "ShadowMap2D", "Lightmaps" },
+    { "NavigationMeshBase", "Map contents" },
     { "ObjectReferencer", "Loader objects" },
     { "ObjectRedirector", "Loader objects" },
     { "Prefab", "Unsupported classes" },
@@ -265,16 +267,37 @@ private:
             return 0;
         }
         const Object& o = *mPackage.object(reference);
+        if (!isImportable(reference)) {
+            if (mUnavailable.insert(reference).second && o.className != "Package") {
+                mReport.notes["Referenced objects that are neither in this package nor in one with their name, set to None"]++;
+            }
+            return 0;
+        }
         const Object* outer = mPackage.object(o.outer);
-        const std::int32_t up = resolve(o.outer);
+        const std::int32_t up = o.outer > 0 ? mOutput.importObject("Core", "Package", 0, outer->name) : resolve(o.outer);
         if (outer && !up) {
             return 0;    // inside of something that's left out
         }
         return mOutput.importObject(o.classPackage, o.className, up, o.name);
     }
 
+    // The game's packages contain groups of other packages. Something that is in such a group in yet another package is an
+    // import inside of an export. It has no package file of its own, and UDK crashes when it reads such an import. Only the
+    // script packages always exist
+    bool isImportable(std::int32_t reference) const {
+        const Object* o = mPackage.object(reference);
+        while (o && o->index < 0) {
+            o = mPackage.object(o->outer);
+        }
+        return !o || isScriptPackage(*o);
+    }
+
+    bool isScriptPackage(const Object& o) const {
+        return !o.outer && o.className == "Package" && mSchema.hasPackage(o.name.str());
+    }
+
     bool alive(std::int32_t reference) const {
-        return reference < 0 || (reference > 0 && mItems[static_cast<std::size_t>(reference) - 1].kept);
+        return (reference < 0 && isImportable(reference)) || (reference > 0 && mItems[static_cast<std::size_t>(reference) - 1].kept);
     }
 
     // A GUID that stays the same each time, so that a package only changes when the game's does
@@ -806,6 +829,7 @@ private:
     const Options& mOptions;
     Report& mReport;
     TextureCaches mCaches;
+    std::set<std::int32_t> mUnavailable;
     std::vector<Item> mItems;
     std::map<std::int32_t, std::vector<Item*>> mParameters;    // of each material
     Output mOutput;

@@ -46,7 +46,7 @@ public:
     void add(Package package);
     bool hasPackage(const std::string& title) const;
 
-    const Struct* find(const std::string& path);    // Engine.StaticMesh, in any case. Null if unknown
+    const Struct* find(const std::string& path);    // Engine.StaticMesh, in any case. Null if unknown. Also knows classes without a declaration
     const Struct* findStruct(const std::string& name);    // by its name alone
     std::vector<const Struct*> chain(const Struct* s);    // itself first, then what it is based on
     const Variable* variable(const Struct* s, const std::string& name);    // inherited ones included
