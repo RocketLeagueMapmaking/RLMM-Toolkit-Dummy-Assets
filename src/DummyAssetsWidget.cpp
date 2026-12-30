@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHash>
@@ -18,6 +19,7 @@
 #include <exception>
 #include <filesystem>
 #include <initializer_list>
+#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -40,8 +42,25 @@ const int CATEGORIES_ROLE = Qt::UserRole + 1;
 
 const int CATEGORIES_PER_ROW = 7;
 
-const int TEXTURE_SIZES[] = { 64, 128, 256, 512, 1024 };
-const int DEFAULT_TEXTURE_SIZE = 128;
+struct Quality {
+    const char *name, *description;
+    int maxVertices, maxTexture;    // See dummyassets::Options
+};
+const Quality QUALITIES[] = {
+    { "Name Only", "Meshes without faces and textures without pixels", dummyassets::NO_FACES, dummyassets::NO_PIXELS },
+    { "Bounding Box", "Meshes are boxes, and textures are one pixel of their average color", dummyassets::BOXES, 1 },
+    { "Simplified", "Meshes have at most 256 vertices, and textures at most 64 pixels per side", 256, 64 },
+    { "Full Quality", "Complete meshes and the largest textures available", dummyassets::UNLIMITED, dummyassets::UNLIMITED },
+    { "Custom", "Select the limits", 256, 64 },
+};
+const int CUSTOM_QUALITY = int(std::size(QUALITIES)) - 1;
+const int DEFAULT_QUALITY = 2;
+
+const int VERTEX_LIMITS[] = { dummyassets::NO_FACES, dummyassets::BOXES, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, dummyassets::UNLIMITED };
+const int TEXTURE_LIMITS[] = { dummyassets::NO_PIXELS, 1, 16, 32, 64, 128, 256, 512, 1024, 2048, dummyassets::UNLIMITED };
+const int PACKAGE_TEXTURE_SIZE = 64;    // The game stores larger versions of most textures in .tfc files
+
+const int INSPECTION_INTERVAL = 200;    // Milliseconds between updates of the progress
 
 const char* const REPORT_FILE = "report.txt";
 const char* const QUEUED = "Queued";
@@ -60,6 +79,15 @@ QString decryptedPackagesFolder() {
 // Where the Dummy Classes plugin has its Core UPKs, or an empty string if it was never used
 QString dummyClassesFolder() {
     return QSettings("RLMM", "DummyClasses").value("packages").toString();
+}
+
+// Where Rocket League has its packages and textures: as selected in RLUPKTool, and in the toolkit
+QStringList gameFolders() {
+    QStringList folders = { QSettings("RLMM", "RLUPKTool").value("folder").toString() };
+    if (const QString game = QSettings("RLMM", "RLMMToolkit").value("rocketLeaguePath").toString(); !game.isEmpty()) {
+        folders.append(QDir(game).filePath("TAGame/CookedPCConsole"));
+    }
+    return folders;
 }
 
 // A folder that can be typed or browsed for
@@ -123,6 +151,11 @@ DummyAssetsWidget::DummyAssetsWidget(QWidget* parent) :
 
     connect(this, &DummyAssetsWidget::packageStarted, this, &DummyAssetsWidget::onPackageStarted);
     connect(this, &DummyAssetsWidget::packageFinished, this, &DummyAssetsWidget::onPackageFinished);
+    connect(this, &DummyAssetsWidget::packagesInspected, this, [this](int count, int total) {
+        if (mInspection && mRunning.isEmpty()) {
+            mEstimate.setText(QString("Estimating output size... %L1 of %L2").arg(count).arg(total));
+        }
+        });
 
     refresh();
 }
@@ -130,9 +163,11 @@ DummyAssetsWidget::DummyAssetsWidget(QWidget* parent) :
 // Uninstalling a plugin deletes its widget while the toolkit keeps running, so stop everything
 // that still uses the widget here.
 DummyAssetsWidget::~DummyAssetsWidget() {
-    if (mWorker) {
-        mWorker->requestInterruption();
-        mWorker->wait();
+    for (QThread* thread : { mWorker.get(), mInspector.get() }) {
+        if (thread) {
+            thread->requestInterruption();
+            thread->wait();
+        }
     }
 }
 
@@ -143,6 +178,7 @@ void DummyAssetsWidget::refresh() {
 
     listPackages();
     findDeclarations();
+    findTextureCaches();
     updateState();
 }
 
@@ -236,6 +272,15 @@ void DummyAssetsWidget::findDeclarations() {
 }
 
 // Packages that were already listed stay checked and keep their results.
+void DummyAssetsWidget::findTextureCaches() {
+    mTextureCaches.clear();
+    for (const QString& folder : QStringList(mFolderEdit.text()) + gameFolders()) {
+        if (!folder.isEmpty() && !QDir(folder).entryList({ "*.tfc" }, QDir::Files).isEmpty()) {
+            mTextureCaches.push_back(QFileInfo(folder).filesystemFilePath());
+        }
+    }
+}
+
 void DummyAssetsWidget::listPackages() {
     if (mFolderEdit.text().isEmpty()) {
         mFolderEdit.setText(decryptedPackagesFolder());
@@ -265,6 +310,10 @@ void DummyAssetsWidget::listPackages() {
         if (dummyassets::isScriptPackage(title.toStdString()) || title.contains("RefShaderCache")
             || (title == file.completeBaseName() && decrypted.contains(title.toLower()))) {
             continue;
+        }
+        if (const auto it = mInspected.constFind(file.absoluteFilePath());
+            it != mInspected.constEnd() && (it->size != file.size() || it->modified != file.lastModified())) {
+            mInspected.erase(it);
         }
         const QString path = QDir::toNativeSeparators(file.absoluteFilePath());
         const auto [checked, result] = previous.value(path, { Qt::Unchecked, QString() });
@@ -343,16 +392,6 @@ QGroupBox* DummyAssetsWidget::createOutputBox() {
         }
         });
 
-    const int savedSize = settings().value("maxTextureSize", DEFAULT_TEXTURE_SIZE).toInt();
-    for (const int size : TEXTURE_SIZES) {
-        mTextureSize.addItem(QString("%1 px").arg(size), size);
-    }
-    mTextureSize.setCurrentIndex(qMax(0, mTextureSize.findData(savedSize)));
-    mTextureSize.setToolTip("Longest side of generated textures. Most textures are stored at 64 px in the game's packages, and are not enlarged");
-    connect(&mTextureSize, &QComboBox::currentIndexChanged, this, [this]() {
-        settings().setValue("maxTextureSize", mTextureSize.currentData());
-        });
-
     mGenerateButton.setText("Generate");
     mGenerateButton.setDefault(true);
     mCancelButton.setText("Cancel");
@@ -367,16 +406,109 @@ QGroupBox* DummyAssetsWidget::createOutputBox() {
     work->addWidget(&mGenerateButton);
     work->addWidget(&mCancelButton);
     work->addWidget(&mProgress, 1);
-    work->addWidget(new QLabel("Maximum texture size"));
-    work->addWidget(&mTextureSize);
 
     mStatus.setWordWrap(true);
+    mEstimate.setToolTip("Usually too high, to be on the safe side");
+    auto* state = new QHBoxLayout();
+    state->addWidget(&mStatus, 1);
+    state->addWidget(&mEstimate);
+
     auto* box = new QGroupBox("Output");
     auto* layout = new QVBoxLayout(box);
     layout->addLayout(createFolderRow(mOutputEdit, mOutputButton));
+    layout->addLayout(createQualityRow());
     layout->addLayout(work);
-    layout->addWidget(&mStatus);
+    layout->addLayout(state);
     return box;
+}
+
+QHBoxLayout* DummyAssetsWidget::createQualityRow() {
+    auto* presets = new QHBoxLayout();
+    presets->setSpacing(0);
+    for (const Quality& quality : QUALITIES) {
+        auto* button = new QPushButton(quality.name);
+        button->setCheckable(true);
+        button->setToolTip(quality.description);
+        connect(button, &QPushButton::clicked, this, [this, index = int(mQualityButtons.size())]() { selectQuality(index); });
+        presets->addWidget(button);
+        mQualityButtons.append(button);
+    }
+    presets->addStretch(1);
+
+    for (const int limit : VERTEX_LIMITS) {
+        mMaxVertices.addItem(limit == dummyassets::NO_FACES ? QString("None")
+            : limit == dummyassets::BOXES ? QString("Box")
+            : limit == dummyassets::UNLIMITED ? QString("All") : QString::number(limit), limit);
+    }
+    for (const int limit : TEXTURE_LIMITS) {
+        mMaxTexture.addItem(limit == dummyassets::NO_PIXELS ? QString("None")
+            : limit == dummyassets::UNLIMITED ? QString("All") : QString("%1 px").arg(limit), limit);
+    }
+    mMaxVertices.setToolTip("Maximum number of vertices per mesh. Meshes with more are simplified");
+    mMaxTexture.setToolTip("Maximum length of the longer side of a texture. Textures are never enlarged");
+    // Only the user can change them for Custom, because presets are set without signals
+    connect(&mMaxVertices, &QComboBox::currentIndexChanged, this, [this]() {
+        settings().setValue("maxVertices", mMaxVertices.currentData());
+        mSummary.clear();
+        updateState();
+        });
+    connect(&mMaxTexture, &QComboBox::currentIndexChanged, this, [this]() {
+        settings().setValue("maxTextureSize", mMaxTexture.currentData());
+        mSummary.clear();
+        updateState();
+        });
+
+    auto* row = new QHBoxLayout();
+    row->setSpacing(3);    // Fits into the toolkit's default width
+    row->addLayout(presets, 1);
+    row->addWidget(new QLabel("Max vertices"));
+    row->addWidget(&mMaxVertices);
+    row->addWidget(new QLabel("Max texture"));
+    row->addWidget(&mMaxTexture);
+
+    // By name, so that presets can be added later
+    const QString saved = settings().value("quality").toString();
+    int index = DEFAULT_QUALITY;
+    for (int i = 0; i < mQualityButtons.size(); ++i) {
+        if (saved == QUALITIES[i].name) {
+            index = i;
+        }
+    }
+    selectQuality(index);
+    return row;
+}
+
+void DummyAssetsWidget::selectQuality(int index) {
+    if (index != mQuality) {
+        mSummary.clear();    // It is about the quality before
+    }
+    mQuality = index;
+    settings().setValue("quality", QUALITIES[index].name);
+    for (int i = 0; i < mQualityButtons.size(); ++i) {
+        mQualityButtons[i]->setChecked(i == index);
+        mQualityButtons[i]->setDefault(i == index);    // The toolkit makes these green
+    }
+
+    // The limits of the preset are displayed, but can only be changed for Custom
+    int maxVertices = QUALITIES[index].maxVertices, maxTexture = QUALITIES[index].maxTexture;
+    if (index == CUSTOM_QUALITY) {
+        maxVertices = settings().value("maxVertices", maxVertices).toInt();
+        maxTexture = settings().value("maxTextureSize", maxTexture).toInt();
+    }
+    {
+        const QSignalBlocker vertices(mMaxVertices), texture(mMaxTexture);
+        mMaxVertices.setCurrentIndex(qMax(0, mMaxVertices.findData(maxVertices)));
+        mMaxTexture.setCurrentIndex(qMax(0, mMaxTexture.findData(maxTexture)));
+    }
+    updateState();
+}
+
+dummyassets::Options DummyAssetsWidget::options() const {
+    dummyassets::Options options;
+    options.maxVertices = mMaxVertices.currentData().toInt();
+    options.maxTexture = mMaxTexture.currentData().toInt();
+    options.textureCaches = mTextureCaches;
+    return options;
 }
 
 void DummyAssetsWidget::onGenerateClicked() {
@@ -402,8 +534,7 @@ void DummyAssetsWidget::onGenerateClicked() {
     }
     const std::vector<std::filesystem::path> declarations = mDeclarations;
     const QString output = mOutputEdit.text();
-    dummyassets::Options options;
-    options.maxTexture = mTextureSize.currentData().toInt();
+    const dummyassets::Options options = this->options();
     auto result = std::make_shared<QString>();
     // Must not touch widgets
     mWorker.reset(QThread::create([this, declarations, files, output, options, result]() {
@@ -484,20 +615,104 @@ void DummyAssetsWidget::onGenerationFinished(const QString& result) {
     updateState();
 }
 
+// ---------- estimated size ----------
+
+// Packages are inspected in the background once they are checked. After that, changes of the quality only take a moment.
+void DummyAssetsWidget::updateEstimate() {
+    if (!mRunning.isEmpty()) {
+        return;
+    }
+    const dummyassets::Options options = this->options();
+    dummyassets::TextureCaches caches(options.textureCaches);
+    std::uint64_t size = 0;
+    QStringList missing;
+    const QList<QTreeWidgetItem*> items = checkedPackages();
+    for (const QTreeWidgetItem* item : items) {
+        const QString file = item->data(PackageColumn, FILE_ROLE).toString();
+        if (const auto it = mInspected.constFind(file); it != mInspected.constEnd()) {
+            size += dummyassets::estimateSize(it->content, options, caches);
+        }
+        else {
+            missing.append(file);
+        }
+    }
+
+    if (mInspection) {
+        mInspector->requestInterruption();    // What to inspect can have changed. Continues when the thread has finished
+    }
+    if (missing.isEmpty()) {
+        mEstimate.setText(items.isEmpty() ? QString() : "Estimated output size: " + QLocale().formattedDataSize(qint64(size), 1));
+    }
+    else if (!mInspection) {
+        startInspection(missing, int(items.size()));
+    }
+}
+
+void DummyAssetsWidget::startInspection(const QStringList& files, int total) {
+    if (mInspector) {
+        mInspector->wait();    // It can need a moment after its last signal
+    }
+    else {
+        mEstimate.setText("Estimating output size...");
+    }
+    mInspection = std::make_shared<QHash<QString, Inspected>>();
+    // Must not touch widgets
+    mInspector.reset(QThread::create([this, files, total, results = mInspection]() {
+        QElapsedTimer timer;
+        timer.start();
+        for (const QString& file : files) {
+            if (QThread::currentThread()->isInterruptionRequested()) {
+                return;
+            }
+            const QFileInfo info(file);
+            Inspected inspected{ info.size(), info.lastModified(), {} };
+            try {
+                inspected.content = dummyassets::inspect(info.filesystemFilePath());
+            }
+            catch (const std::exception&) {
+                // Nothing can be generated from it either
+            }
+            results->insert(file, std::move(inspected));
+            if (timer.elapsed() > INSPECTION_INTERVAL) {
+                timer.restart();
+                emit packagesInspected(total - int(files.size()) + int(results->size()), total);
+            }
+        }
+        }));
+    connect(mInspector.get(), &QThread::finished, this, &DummyAssetsWidget::onInspectionFinished);
+    mInspector->start(QThread::LowPriority);
+}
+
+void DummyAssetsWidget::onInspectionFinished() {
+    mInspected.insert(*mInspection);
+    mInspection.reset();
+    updateEstimate();
+}
+
 // ---------- state ----------
 
 // Enables what can be used, and says what is missing.
 void DummyAssetsWidget::updateState() {
     const bool running = !mRunning.isEmpty();
     for (QWidget* widget : std::initializer_list<QWidget*>{ &mFolderEdit, &mFolderButton, &mCheckButton, &mUncheckButton,
-        &mOutputEdit, &mOutputButton, &mTextureSize }) {
+        &mOutputEdit, &mOutputButton }) {
         widget->setEnabled(!running);
     }
+    for (QPushButton* button : std::as_const(mQualityButtons)) {
+        button->setEnabled(!running);
+    }
+    mMaxVertices.setEnabled(!running && mQuality == CUSTOM_QUALITY);
+    mMaxTexture.setEnabled(!running && mQuality == CUSTOM_QUALITY);
     mCancelButton.setEnabled(running);
     if (running) {
         mGenerateButton.setEnabled(false);
+        if (mInspection) {
+            mInspector->requestInterruption();    // Do not slow down the generation
+            mEstimate.clear();
+        }
         return;
     }
+    updateEstimate();
 
     const int count = int(checkedPackages().size());
     QString missing;
@@ -516,5 +731,9 @@ void DummyAssetsWidget::updateState() {
 
     mGenerateButton.setText(count > 0 ? QString("Generate (%L1)").arg(count) : QString("Generate"));
     mGenerateButton.setEnabled(missing.isEmpty());
-    mStatus.setText(missing.isEmpty() ? mSummary : missing);
+    QString status = missing.isEmpty() ? mSummary : missing;
+    if (status.isEmpty() && mTextureCaches.empty() && mMaxTexture.currentData().toInt() > PACKAGE_TEXTURE_SIZE) {
+        status = "Rocket League's .tfc files not found, most textures limited to 64 px. Select the game folder in RLUPKTool";
+    }
+    mStatus.setText(status);
 }

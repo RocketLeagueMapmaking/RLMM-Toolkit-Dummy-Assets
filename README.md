@@ -1,8 +1,8 @@
 # Dummy Assets
 
 A plugin for [RLMM Toolkit](https://github.com/RocketLeagueMapmaking/RLMM-Toolkit) that generates Rocket League Dummy
-Assets for UDK: small packages containing the game's meshes, materials, textures and particle systems by name, with
-placeholder meshes and reduced textures.
+Assets for UDK: packages containing the game's meshes, materials, textures and particle systems by name, with
+placeholders, simplified versions or the complete content.
 
 ## Requirements
 
@@ -12,16 +12,32 @@ placeholder meshes and reduced textures.
   Dummy Assets are generated from them. Packages do not contain the types of array elements, so the generator reads them
   from the class declarations in the Core UPKs. The plugin finds the Core UPKs in the selected folder, the output folder of
   RLUPKTool or the folder used by the Dummy Classes plugin, in this order.
+- For textures larger than 64 pixels: the `.tfc` files in Rocket League's `TAGame\CookedPCConsole` folder. The plugin finds
+  them if the folder is selected in RLUPKTool, if the toolkit knows the location of the game, or if they are next to the
+  packages.
 
 ## Usage
 
 1. Select the folder containing the packages. By default, it is the output folder of RLUPKTool.
 2. Check the packages to generate Dummy Assets from. The buttons above the list filter it by category, and **Check all**
    applies to the displayed packages.
-3. Select the output folder, then click **Generate**.
+3. Select the output folder and the quality, then click **Generate**.
 
 The generated packages have the names of the original packages without `_decrypted`, because UDK identifies packages by file
 name. Existing Dummy Assets are replaced. The game's own packages are never overwritten.
+
+### Quality
+
+| Preset | Meshes | Textures |
+|---|---|---|
+| Name Only | No faces and no material slots | No pixels |
+| Bounding Box | A box with the original bounds | One pixel of the average color |
+| Simplified | At most 256 vertices | At most 64 pixels per side |
+| Full Quality | Complete | Largest version available |
+| Custom | **Max vertices** | **Max texture** |
+
+The estimated output size is an upper limit, and is usually too high. For Full Quality, packages can be larger than the
+game's, because UDK also stores the source triangles of meshes (372 bytes each) and does not compress textures.
 
 ### Generated assets
 
@@ -29,8 +45,8 @@ All assets retain their name, path, class and settings, so that references in a 
 
 | Asset | Content |
 |---|---|
-| Meshes | A box with the original bounds and material slots, without collision. UDK saves the collision of meshes in maps, where a box could replace the original shape in the game |
-| Textures | The largest version in the package up to **Maximum texture size**. The game stores larger versions in `.tfc` files, so most textures have 64 pixels. Textures stored only in full size are downscaled |
+| Meshes | Only the highest level of detail. [meshoptimizer](https://github.com/zeux/meshoptimizer) reduces the vertices, and every material slot keeps at least one triangle. If a mesh has too many materials for the vertex limit, it is replaced with a box. Simple collision is only included without a vertex limit. UDK saves it in maps, where another shape could replace the original one in the game |
+| Textures | The game's own smaller versions up to the limit. Textures stored only in full size are downscaled. Below 4 pixels, compressed formats are replaced with A8R8G8B8 |
 | Materials | All settings and parameters. The game's packages do not contain the other nodes, so the most suitable texture is displayed instead, or a color |
 | Material instances | All parameters except static switches |
 | Particle systems, archetypes, sound cues and other objects | Copied |
@@ -59,7 +75,9 @@ be read. Read errors usually indicate that a game update has changed the package
   |---|---|
   | `Generator` | Generates and saves packages, and writes the report |
   | `Converter` | Determines which objects are kept, and rebuilds them |
-  | `BoxMesh` | Placeholder meshes |
+  | `Assets` | Reads meshes, textures and `.tfc` files |
+  | `Mesh` | Boxes, simplification, and writing meshes |
+  | `Estimate` | Estimates the output size without generating |
   | `Image` | Downscales textures: DXT1, DXT3, DXT5, BC5, A8R8G8B8, G8 and V8U8 |
   | `Package` | Package tables: names, imports, exports |
   | `PackageCheck` | Detects encrypted and compressed packages |
@@ -71,6 +89,7 @@ be read. Read errors usually indicate that a game update has changed the package
   To support another class with binary data, add it to `rebuilds()` and `writeContent()` in `Converter.cpp`.
 
 - `src/DummyAssetsWidget.cpp`: the tab.
+- `external/meshoptimizer`: a submodule. Its license is in `LICENSES.txt`, which is part of the release.
 - `src/PackageCategories.cpp`: the categories of the filter, which are the same as in RLUPKTool.
 - `src/DummyAssets.cpp`: the plugin interface loaded by the toolkit.
 - `include/PluginManifest.hpp`: the plugin's name, author and other metadata. The version is set by the build from the
@@ -82,13 +101,19 @@ be read. Read errors usually indicate that a game update has changed the package
   cmake -S tests -B build/tests
   cmake --build build/tests --config Release
 
-  generate <folder with the Core UPKs> <output folder> <packages>...
-  python tests/check_output.py <original> <generated>
+  generate --vertices 256 --texture 64 <folder with the Core UPKs> <output folder> <packages>...
+  python tests/check_output.py <original> <generated> 64 256
   ```
 
 `RLMMInterface.hpp` must not be modified. It must match the version in RLMM Toolkit.
 
 ## Build
+
+meshoptimizer is a submodule. Download it once after cloning:
+
+```powershell
+git submodule update --init
+```
 
 With Docker in Windows containers mode, in PowerShell:
 
