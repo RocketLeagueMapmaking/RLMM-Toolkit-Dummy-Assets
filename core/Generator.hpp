@@ -46,8 +46,9 @@ private:
     std::vector<std::string> mFailures;
 };
 
-// Replaces an older one, but never a package of the game. Throws a PackageError if it cannot be saved.
-void save(const GeneratedPackage& package, const std::filesystem::path& folder);
+// Replaces an older one, but never a package of the game. With a subfolder, an older one directly in the folder is removed as
+// well, because UDK finds packages by their names. Throws a PackageError if it cannot be saved.
+void save(const GeneratedPackage& package, const std::filesystem::path& folder, const std::filesystem::path& subfolder = {});
 
 // What was removed and why, and what could not be read. For report.txt
 std::string describe(const GeneratedPackage& package);

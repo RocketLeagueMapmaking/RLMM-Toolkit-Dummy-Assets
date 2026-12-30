@@ -26,6 +26,17 @@ placeholders, simplified versions or the complete content.
 The generated packages have the names of the original packages without `_decrypted`, because UDK identifies packages by file
 name. Existing Dummy Assets are replaced. The game's own packages are never overwritten.
 
+### Folders
+
+The packages are sorted into subfolders of the output folder, with the same categories as the filters: `Cars`, `Boosts`,
+`GoalExplosions` and so on. Maps have one folder each, such as `Maps\BeckwithPark`, which also contains their sounds and
+preview images. Maps that the plugin does not know have a folder with the first word of their name. Menus are in `GFX`, game
+modes in `GameInfo`, and everything else is in `Misc`.
+
+UDK finds packages in all subfolders of `Content` by their names, so each package must only exist once. When a package is
+generated, an older one directly in the output folder is deleted. If there is one in another subfolder, it is kept, and the
+status and the report contain a warning.
+
 ### Quality
 
 | Preset | Meshes | Textures |
@@ -99,7 +110,8 @@ be read. Read errors usually indicate that a game update has changed the package
 
 - `src/DummyAssetsWidget.cpp`: the tab.
 - `external/meshoptimizer`: a submodule. Its license is in `LICENSES.txt`, which is part of the release.
-- `src/PackageCategories.cpp`: the categories of the filter, which are the same as in RLUPKTool.
+- `src/PackageCategories.cpp`: the categories of the filter, which are the same as in RLUPKTool, and the folders of the
+  maps.
 - `src/DummyAssets.cpp`: the plugin interface loaded by the toolkit.
 - `include/PluginManifest.hpp`: the plugin's name, author and other metadata. The version is set by the build from the
   release tag.

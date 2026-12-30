@@ -1,9 +1,55 @@
 #include "PackageCategories.hpp"
 
+#include <QHash>
+
 namespace {
 
 PackageCategory category(const QString& name, const QString& icon, const QString& pattern) {
     return { name, icon, QRegularExpression(pattern, QRegularExpression::CaseInsensitiveOption) };
+}
+
+// By the first word in the names of their packages
+const QHash<QString, QString>& mapFolders() {
+    static const QHash<QString, QString> instance = {
+        { "arc", "Arc" },
+        { "bb", "NFL" },
+        { "beach", "SaltyShores" },
+        { "bg", "MainMenu" },
+        { "chn", "ForbiddenTemple" },
+        { "cs", "ChampionField" },
+        { "eurostad", "Mannfield" },
+        { "eurostadium", "Mannfield" },
+        { "farm", "Farmstead" },
+        { "ff", "Vida" },
+        { "fni", "FireNIce" },
+        { "haunted", "UrbanCentralHaunted" },
+        { "hoopsstadium", "Hoops" },
+        { "hoopsstreet", "HoopsStreet" },
+        { "ko", "Knockout" },
+        { "labs", "Labs" },
+        { "menu", "MainMenu" },
+        { "music", "NeonStadium" },
+        { "neotokyo", "NeoTokyo" },
+        { "outlaw", "Deadeye" },
+        { "park", "BeckwithPark" },
+        { "shattershot", "Dropshot" },
+        { "stadium", "DFHStadium" },
+        { "street", "SovereignHeights" },
+        { "swoosh", "Nike" },
+        { "throwbackhockey", "ThrowbackStadium" },
+        { "throwbackstadium", "ThrowbackStadium" },
+        { "trainstation", "UrbanCentral" },
+        { "tutorial", "Tutorial" },
+        { "tutorialadvanced", "Tutorial" },
+        { "tutorialbeginner", "Tutorial" },
+        { "tutorialtest", "Tutorial" },
+        { "uf", "FuturaGardens" },
+        { "underwater", "AquaDome" },
+        { "utopiastadium", "UtopiaStadium" },
+        { "wasteland", "Wasteland" },
+        { "woods", "DriftWoods" },
+    };
+    return instance;
 }
 
 }
@@ -42,4 +88,35 @@ quint32 categoriesOf(const QString& package) {
         }
     }
     return bits;
+}
+
+QString folderOf(const QString& package) {
+    // The first category counts, so the sounds of a map are with the map
+    const quint32 categories = categoriesOf(package);
+    int first = 0;
+    while (first < packageCategories().size() && !(categories & (1u << first))) {
+        ++first;
+    }
+    const QString category = first < packageCategories().size() ? packageCategories()[first].name : QString();
+
+    // The preview images of maps are in no category. All packages of a map start with the same word
+    if (category == "Maps" || package.endsWith("_MapImage_SF", Qt::CaseInsensitive)) {
+        const QString word = package.section('_', 0, 0);
+        if (const QString folder = mapFolders().value(word.toLower()); !folder.isEmpty()) {
+            return "Maps/" + folder;
+        }
+        if (word != package) {
+            return "Maps/" + word.left(1).toUpper() + word.mid(1);    // A new map
+        }
+        return "Misc";
+    }
+    if (!category.isEmpty()) {
+        return QString(category).remove(' ');
+    }
+    for (const char* prefix : { "GFX", "GameInfo" }) {
+        if (package.startsWith(prefix, Qt::CaseInsensitive)) {
+            return prefix;
+        }
+    }
+    return "Misc";
 }

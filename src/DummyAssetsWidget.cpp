@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -133,6 +134,16 @@ QString resultOf(const dummyassets::GeneratedPackage& package) {
         result += QString(", %L1 read errors").arg(package.report.problems.size());
     }
     return result;
+}
+
+// Packages below the folder by name in lower case
+QMultiHash<QString, QString> findPackages(const QString& folder) {
+    QMultiHash<QString, QString> files;
+    for (QDirIterator it(folder, { "*.upk", "*.udk" }, QDir::Files, QDirIterator::Subdirectories); it.hasNext();) {
+        const QFileInfo file(it.next());
+        files.insert(file.completeBaseName().toLower(), file.absoluteFilePath());
+    }
+    return files;
 }
 
 bool saveReport(const QString& folder, const QString& report) {
@@ -548,13 +559,16 @@ void DummyAssetsWidget::onGenerateClicked() {
 
             QString report = QString("Dummy Assets %1, %2\n\n").arg(PluginManifest::VERSION, QDateTime::currentDateTime().toString(Qt::ISODate));
             int generated = 0;
+            QStringList saved;    // Names in lower case
             bool hasProblems = !generator.failures().empty();
             for (int i = 0; i < files.size() && !QThread::currentThread()->isInterruptionRequested(); ++i) {
                 emit packageStarted(i);
                 try {
                     const dummyassets::GeneratedPackage package = generator.generate(QFileInfo(files[i]).filesystemFilePath(), options);
                     if (!package.data.empty()) {
-                        dummyassets::save(package, QFileInfo(output).filesystemFilePath());
+                        dummyassets::save(package, QFileInfo(output).filesystemFilePath(),
+                            QFileInfo(folderOf(titleOf(files[i]))).filesystemFilePath());
+                        saved.append(titleOf(files[i]).toLower());
                         ++generated;
                     }
                     for (const std::string& problem : package.report.problems) {
@@ -578,8 +592,25 @@ void DummyAssetsWidget::onGenerateClicked() {
                 *result = "Canceled. " + *result;
             }
             qCInfo(pluginLog).noquote() << *result << "in" << QDir::toNativeSeparators(output);
+
+            const QMultiHash<QString, QString> packages = findPackages(output);
+            QStringList duplicates;
+            for (const QString& name : std::as_const(saved)) {
+                const QStringList paths = packages.values(name);
+                for (int i = 0; paths.size() > 1 && i < paths.size(); ++i) {
+                    duplicates.append(QDir::toNativeSeparators(QDir(output).relativeFilePath(paths[i])));
+                }
+            }
+            if (!duplicates.isEmpty()) {
+                report.insert(report.indexOf("\n\n") + 2, "Packages in more than one folder. UDK only finds one with each name\n  "
+                    + duplicates.join("\n  ") + "\n\n");
+                qCWarning(pluginLog).noquote() << "Packages in more than one folder:" << duplicates.join(", ");
+            }
             if (QDir().mkpath(output) && saveReport(output, report)) {
                 *result += "\nRemoved objects shown in " + QDir::toNativeSeparators(QDir(output).filePath(REPORT_FILE));
+            }
+            if (!duplicates.isEmpty()) {
+                *result += "\nSome packages exist in more than one folder and are listed in " + QString(REPORT_FILE);
             }
             if (hasProblems) {
                 *result += "\nNot everything could be read, see File > View Log";

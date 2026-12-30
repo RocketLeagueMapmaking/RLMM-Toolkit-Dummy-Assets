@@ -106,15 +106,16 @@ GeneratedPackage Generator::generate(const std::filesystem::path& path, const Op
     return result;
 }
 
-void save(const GeneratedPackage& package, const std::filesystem::path& folder) {
-    std::filesystem::path target = folder / std::u8string(package.title.begin(), package.title.end());
-    target += ".upk";
+void save(const GeneratedPackage& package, const std::filesystem::path& folder, const std::filesystem::path& subfolder) {
+    std::filesystem::path name(std::u8string(package.title.begin(), package.title.end()));
+    name += ".upk";
+    const std::filesystem::path target = folder / subfolder / name;
     if (isGamePackage(target)) {
         throw PackageError("the output folder contains the game's package with the same name");
     }
 
     std::error_code error;
-    std::filesystem::create_directories(folder, error);
+    std::filesystem::create_directories(target.parent_path(), error);
     std::filesystem::path temporary = target;
     temporary += ".tmp";    // An older one is only replaced once the new one is complete
     std::ofstream file(temporary, std::ios::binary);
@@ -127,6 +128,10 @@ void save(const GeneratedPackage& package, const std::filesystem::path& folder) 
         std::error_code ignored;
         std::filesystem::remove(temporary, ignored);
         throw PackageError("the package could not be saved" + (error ? ": " + error.message() : std::string()));
+    }
+
+    if (!subfolder.empty() && !isGamePackage(folder / name)) {
+        std::filesystem::remove(folder / name, error);
     }
 }
 
