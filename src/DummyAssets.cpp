@@ -9,6 +9,18 @@
 #include "PluginManifest.hpp"
 #include "Qualities.hpp"
 
+namespace {
+
+QVariantList toVariants(const QList<QualityLimit>& limits) {
+    QVariantList variants;
+    for (const QualityLimit& limit : limits) {
+        variants.append(QVariantMap{ { "name", limit.name }, { "value", limit.value } });
+    }
+    return variants;
+}
+
+}
+
 DummyAssets::DummyAssets() = default;
 DummyAssets::~DummyAssets() = default;
 
@@ -73,6 +85,22 @@ QStringList DummyAssets::qualityNames() const {
     return names;
 }
 
+QVariantMap DummyAssets::qualityLimits(const QString& quality) const {
+    if (!qualityNames().contains(quality)) {
+        return {};
+    }
+    const Quality& preset = qualities()[qualityIndex(quality)];
+    return { { "maxVertices", preset.maxVertices }, { "maxTexture", preset.maxTexture } };
+}
+
+QVariantList DummyAssets::vertexLimits() const {
+    return toVariants(::vertexLimits());
+}
+
+QVariantList DummyAssets::textureLimits() const {
+    return toVariants(::textureLimits());
+}
+
 QStringList DummyAssets::packagesIn(const QString& folder, const QStringList& categories) const {
     quint32 wanted = 0;
     for (int i = 0; i < packageCategories().size(); ++i) {
@@ -90,6 +118,16 @@ QStringList DummyAssets::packagesIn(const QString& folder, const QStringList& ca
 QString DummyAssets::generatePackages(const QStringList& packages, const QString& corePackagesFolder, const QString& outputFolder,
     const QString& quality)
 {
+    if (!qualityNames().contains(quality)) {
+        return "Unknown quality: " + quality;
+    }
+    const Quality& preset = qualities()[qualityIndex(quality)];
+    return generateCustomPackages(packages, corePackagesFolder, outputFolder, preset.maxVertices, preset.maxTexture);
+}
+
+QString DummyAssets::generateCustomPackages(const QStringList& packages, const QString& corePackagesFolder, const QString& outputFolder,
+    int maxVertices, int maxTexture)
+{
     if (!mGeneration) {
         return "Dummy Assets is not running";
     }
@@ -102,8 +140,8 @@ QString DummyAssets::generatePackages(const QStringList& packages, const QString
     if (outputFolder.isEmpty()) {
         return "An output folder is required";
     }
-    if (!qualityNames().contains(quality)) {
-        return "Unknown quality: " + quality;
+    if (maxVertices < dummyassets::BOXES || maxTexture < dummyassets::NO_PIXELS) {
+        return "Invalid limits";
     }
     AssetGeneration::Input input;
     input.declarations = PackageFiles::readyCorePackagesIn(corePackagesFolder);
@@ -113,8 +151,8 @@ QString DummyAssets::generatePackages(const QStringList& packages, const QString
     input.startup = PackageFiles::readyStartupIn(corePackagesFolder);
     input.packages = packages;
     input.output = outputFolder;
-    input.options.maxVertices = qualities()[qualityIndex(quality)].maxVertices;
-    input.options.maxTexture = qualities()[qualityIndex(quality)].maxTexture;
+    input.options.maxVertices = maxVertices;
+    input.options.maxTexture = maxTexture;
     input.options.textureCaches = PackageFiles::textureCachesIn({ corePackagesFolder });
 
     mIsRunning = true;

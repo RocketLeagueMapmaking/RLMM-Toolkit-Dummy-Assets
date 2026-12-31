@@ -173,11 +173,14 @@ const bool isSupported = QMetaObject::invokeMethod(dummyAssets, "generatePackage
 |---|---|
 | `QStringList categoryNames()` | The categories of the filter |
 | `QStringList qualityNames()` | The quality presets, without Custom |
+| `QVariantMap qualityLimits(quality)` | `maxVertices` and `maxTexture` of a preset |
+| `QVariantList vertexLimits()`, `QVariantList textureLimits()` | What can be selected for Custom: maps with `name` and `value` |
 | `QStringList packagesIn(folder, categories)` | The files in a folder that belong to the categories and can contain assets |
 | `QString generatePackages(packages, corePackagesFolder, outputFolder, quality)` | Generates packages |
+| `QString generateCustomPackages(packages, corePackagesFolder, outputFolder, maxVertices, maxTexture)` | Generates packages with own limits instead of a preset |
 | `void cancelGeneration()` | Cancels it |
 
-The returned text of `generatePackages` is empty if it has started. Otherwise, it contains the reason and can be displayed.
+The returned text of `generatePackages` and `generateCustomPackages` is empty if it has started. Otherwise, it contains the reason and can be displayed.
 `generationFinished` always follows a start. It has the number of packages, the failures with their reasons, the summary that
 the tab displays, and whether it was canceled. Only one run is possible at a time, including that of the tab.
 

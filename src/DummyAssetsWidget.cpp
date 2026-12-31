@@ -33,8 +33,6 @@ const int CATEGORIES_PER_ROW = 8;
 const char* const CUSTOM_QUALITY = "Custom";
 const char* const DEFAULT_QUALITY = "Simplified";
 
-const int VERTEX_LIMITS[] = { dummyassets::NO_FACES, dummyassets::BOXES, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, dummyassets::UNLIMITED };
-const int TEXTURE_LIMITS[] = { dummyassets::NO_PIXELS, 1, 16, 32, 64, 128, 256, 512, 1024, 2048, dummyassets::UNLIMITED };
 const int PACKAGE_TEXTURE_SIZE = 64;    // The game stores larger versions of most textures in .tfc files
 
 const int INSPECTION_INTERVAL = 200;    // Milliseconds between updates of the progress
@@ -344,14 +342,11 @@ QHBoxLayout* DummyAssetsWidget::createQualityRow() {
     }
     presets->addStretch(1);
 
-    for (const int limit : VERTEX_LIMITS) {
-        mMaxVertices.addItem(limit == dummyassets::NO_FACES ? QString("None")
-            : limit == dummyassets::BOXES ? QString("Box")
-            : limit == dummyassets::UNLIMITED ? QString("All") : QString::number(limit), limit);
+    for (const QualityLimit& limit : vertexLimits()) {
+        mMaxVertices.addItem(limit.name, limit.value);
     }
-    for (const int limit : TEXTURE_LIMITS) {
-        mMaxTexture.addItem(limit == dummyassets::NO_PIXELS ? QString("None")
-            : limit == dummyassets::UNLIMITED ? QString("All") : QString("%1 px").arg(limit), limit);
+    for (const QualityLimit& limit : textureLimits()) {
+        mMaxTexture.addItem(limit.name, limit.value);
     }
     mMaxVertices.setToolTip("Maximum number of vertices per mesh. Meshes with more are simplified");
     mMaxTexture.setToolTip("Maximum length of the longer side of a texture. Textures are never enlarged");

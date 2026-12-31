@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 #include <QVariantMap>
 
 #include <memory>
@@ -36,6 +37,13 @@ public:
     // The quality presets, without Custom
     Q_INVOKABLE QStringList qualityNames() const;
 
+    // The limits of a preset: maxVertices and maxTexture. Empty for unknown names
+    Q_INVOKABLE QVariantMap qualityLimits(const QString& quality) const;
+
+    // What can be selected for these limits. Each one is a map with the name to display and the value
+    Q_INVOKABLE QVariantList vertexLimits() const;
+    Q_INVOKABLE QVariantList textureLimits() const;
+
     // The files in a folder that belong to at least one of the categories and can have assets. This also works for the game's
     // own folder, to determine which packages need to be decrypted.
     Q_INVOKABLE QStringList packagesIn(const QString& folder, const QStringList& categories) const;
@@ -45,6 +53,10 @@ public:
     // string. In that case, generationFinished() follows. There is only one run at a time, including that of the tab.
     Q_INVOKABLE QString generatePackages(const QStringList& packages, const QString& corePackagesFolder, const QString& outputFolder,
         const QString& quality);
+
+    // The same with own limits instead of a preset
+    Q_INVOKABLE QString generateCustomPackages(const QStringList& packages, const QString& corePackagesFolder, const QString& outputFolder,
+        int maxVertices, int maxTexture);
 
     // Does not wait, generationFinished() still follows. Does not cancel what the tab generates.
     Q_INVOKABLE void cancelGeneration();

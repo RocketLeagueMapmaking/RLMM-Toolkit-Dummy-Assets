@@ -13,6 +13,30 @@ const QList<Quality>& qualities() {
     return instance;
 }
 
+const QList<QualityLimit>& vertexLimits() {
+    static const QList<QualityLimit> instance = []() {
+        QList<QualityLimit> limits = { { "None", dummyassets::NO_FACES }, { "Box", dummyassets::BOXES } };
+        for (int limit = 64; limit <= 16384; limit *= 2) {
+            limits.append({ QString::number(limit), limit });
+        }
+        limits.append({ "All", dummyassets::UNLIMITED });
+        return limits;
+    }();
+    return instance;
+}
+
+const QList<QualityLimit>& textureLimits() {
+    static const QList<QualityLimit> instance = []() {
+        QList<QualityLimit> limits = { { "None", dummyassets::NO_PIXELS }, { "1 px", 1 } };
+        for (int limit = 16; limit <= 2048; limit *= 2) {
+            limits.append({ QString("%1 px").arg(limit), limit });
+        }
+        limits.append({ "All", dummyassets::UNLIMITED });
+        return limits;
+    }();
+    return instance;
+}
+
 int qualityIndex(const QString& name) {
     for (int i = 0; i < qualities().size(); ++i) {
         if (qualities()[i].name == name) {
