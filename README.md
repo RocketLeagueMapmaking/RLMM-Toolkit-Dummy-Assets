@@ -85,10 +85,16 @@ report contains the number of these references.
 
 Many packages that the game's assets refer to have no file of their own, such as `PhysicalMaterials`, `PostProcess`,
 `FX_Textures` and `FXActorEvents`. The game stores their contents in `Startup` and `TAGame`, and UDK reports that it cannot
-find them. Both are listed in the **Core** category. The plugin splits them into about 310 packages with the original names and
+find them. Both are listed in the **Core** category. The plugin splits them into up to 310 packages with the original names and
 sorts these into the [folders](#folders). Generate them once before opening maps or other Dummy Assets in UDK, and again after
 game updates.
 
+- Packages that belong to another category, such as `Explosion_Portal` or `Body_Octane`, are only generated if at least one
+  package of that category is checked as well. To add a category later, check `Startup` and `TAGame` together with it. Packages in
+  `Effects`, `GFX` and `Misc`, and the sounds of cars and the ball (`SFX_...`), are always generated.
+- References to packages that are left out are set to None, unless the output folder already contains the package. In a
+  material, UDK's default texture is used instead. Packages from an earlier run are not deleted. `report.txt` lists what was left
+  out.
 - Some packages are divided between `Startup`, `TAGame` and `ProjectX`. They are always merged, so it does not matter which one
   is generated first.
 - Packages that are also part of UDK are skipped, such as `EngineMaterials`, because UDK needs its own version of them.

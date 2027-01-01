@@ -48,14 +48,23 @@ bool isGrouped(const Package& package, const Object& object);
 bool isSplitOff(const Package& package, const Object& object);
 std::string groupTitle(const Package& package, const Object& object);    // in lower case, or empty if it is in none
 
+// What to do with a package that only exists after a split
+enum class PartUse {
+    Generate,
+    Refer,    // It already exists, so only references to it stay
+    Omit,
+};
+using PartUses = std::map<std::string, PartUse>;    // by title in lower case. All others are generated
+
 // An empty result means that there is nothing in the package to keep. `elsewhere` are the objects of packages that only exist
 // after a split, so that references to them stay
-Bytes convert(const Package& package, Schema& schema, const Options& options, const KeySet& elsewhere, Report& report);
+Bytes convert(const Package& package, Schema& schema, const Options& options, const KeySet& elsewhere, const PartUses& uses,
+    Report& report);
 
 // Turns each group of one of the packages into a package of its own, together with what the others have in the same group.
 // If more than one has an object, the first one counts. `done` gets the title and the content of each new package, and
 // returns whether to go on
-void split(const std::vector<const Package*>& packages, std::size_t which, Schema& schema, const Options& options,
+void split(const std::vector<const Package*>& packages, std::size_t which, Schema& schema, const Options& options, const PartUses& uses,
     const std::function<bool(const std::string& title, Bytes data, const Report& report)>& done);
 
 }

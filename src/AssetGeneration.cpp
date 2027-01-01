@@ -9,6 +9,7 @@
 #include <QLoggingCategory>
 #include <QSaveFile>
 
+#include <algorithm>
 #include <exception>
 #include <utility>
 
@@ -110,7 +111,21 @@ void AssetGeneration::generate(const Input& input, Result& result) {
     const QStringList& files = input.packages;
     const QString& output = input.output;
     try {
-        dummyassets::Generator generator(input.declarations, input.startup);
+        QStringList titles;
+        for (const QString& file : files) {
+            titles.append(PackageFiles::titleOf(file));
+        }
+        const quint32 categories = selectedCategories(titles);
+        const QMultiHash<QString, QString> existing = findPackages(output);
+        QStringList omitted;
+        dummyassets::Generator generator(input.declarations, input.startup, [&](const std::string& title) {
+            const QString name = QString::fromStdString(title);
+            if (isPartIncluded(name, categories)) {
+                return dummyassets::PartUse::Generate;
+            }
+            omitted.append(name);
+            return existing.contains(name) ? dummyassets::PartUse::Refer : dummyassets::PartUse::Omit;
+            });
         qCInfo(pluginLog).noquote() << "Class declarations read from"
             << QDir::toNativeSeparators(QString::fromStdWString(input.declarations.front().parent_path().wstring()));
         for (const std::string& failure : generator.failures()) {
@@ -118,6 +133,12 @@ void AssetGeneration::generate(const Input& input, Result& result) {
         }
 
         QString report = QString("Dummy Assets %1, %2\n\n").arg(PluginManifest::VERSION, QDateTime::currentDateTime().toString(Qt::ISODate));
+        const bool hasCombined = std::any_of(titles.begin(), titles.end(),
+            [](const QString& title) { return dummyassets::isCombinedPackage(title.toStdString()); });
+        if (hasCombined && !omitted.isEmpty()) {
+            omitted.sort();
+            report += "Not generated from Startup and TAGame, because their categories are not selected\n  " + omitted.join(", ") + "\n\n";
+        }
         QStringList saved;    // Names in lower case
         bool hasProblems = !generator.failures().empty();
         for (int i = 0; i < files.size() && !QThread::currentThread()->isInterruptionRequested(); ++i) {

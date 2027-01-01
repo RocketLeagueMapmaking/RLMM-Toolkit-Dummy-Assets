@@ -15,6 +15,7 @@
 #include <QWidget>
 
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -98,7 +99,9 @@ private:
     struct Inspected {
         qint64 size = 0;
         QDateTime modified;
-        dummyassets::PackageContent content;    // Empty if the package cannot be read
+        // By title, for the packages from inside Startup and TAGame. Others only have one, without a title. Empty if the package
+        // cannot be read
+        std::map<std::string, dummyassets::PackageContent> contents;
     };
     QHash<QString, Inspected> mInspected;
     std::unique_ptr<QThread> mInspector;

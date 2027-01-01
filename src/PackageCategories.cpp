@@ -2,6 +2,8 @@
 
 #include <QHash>
 
+#include <bit>
+
 namespace {
 
 PackageCategory category(const QString& name, const QString& icon, const QString& pattern) {
@@ -65,7 +67,7 @@ const QList<PartFolder>& partFolders() {
     static const QList<PartFolder> instance = {
         // Settings, lists and materials that everything else depends on
         folder("Core", "Archetypes|CameraShakes|CarColors|CertifiedStat|CrowdActor|CustomColors|ESportsTeamDatabase|HandlingPresets"
-            "|LightCurveTypes|MapList|PhysicalMaterials|PostProcess|ProductSlots|StatEvents"
+            "|Explosion_Assets|LightCurveTypes|MapList|PhysicalMaterials|PostProcess|ProductSlots|StatEvents"
             "|ThumbnailRenderer(s|_Assets)|Trophy_Textures|Vehicle_(Parent_Materials|Parent_Textures|Shared)|XPManager"),
         folder("Maps/Arc", "SpaceStation_.*"),
         folder("Maps/ChampionField", "CS_.*|Stadium_ChampField_.*"),
@@ -90,12 +92,11 @@ const QList<PartFolder>& partFolders() {
 // The first category of the package, or an empty string
 QString categoryOf(const QString& package) {
     const quint32 categories = categoriesOf(package);
-    for (int i = 0; i < packageCategories().size(); ++i) {
-        if (categories & (1u << i)) {
-            return packageCategories()[i].name;
-        }
-    }
-    return QString();
+    return categories ? packageCategories()[std::countr_zero(categories)].name : QString();
+}
+
+QString folderOfCategory(const QString& category) {
+    return QString(category).remove(' ');
 }
 
 }
@@ -136,6 +137,26 @@ quint32 categoriesOf(const QString& package) {
     return bits;
 }
 
+quint32 selectedCategories(const QStringList& packages) {
+    quint32 selected = 0;
+    QList<quint32> undecided;
+    for (const QString& package : packages) {
+        const quint32 categories = categoriesOf(package);
+        if (std::has_single_bit(categories)) {
+            selected |= categories;
+        }
+        else {
+            undecided.append(categories);
+        }
+    }
+    for (const quint32 categories : std::as_const(undecided)) {
+        if (!(categories & selected)) {
+            selected |= categories & (~categories + 1);    // The first one
+        }
+    }
+    return selected;
+}
+
 bool isIgnored(const QString& package) {
     // Such as p04e1b65ee30c8b03b566_SF. The items of a pack have their own packages
     static const QRegularExpression pattern("(_T_SF|^Pack_.*_SF|^p[0-9a-f]{20}_SF)$", QRegularExpression::CaseInsensitiveOption);
@@ -158,7 +179,7 @@ QString folderOf(const QString& package) {
         return "Misc";
     }
     if (!category.isEmpty()) {
-        return QString(category).remove(' ');
+        return folderOfCategory(category);
     }
     for (const char* prefix : { "GFX", "GameInfo" }) {
         if (package.startsWith(prefix, Qt::CaseInsensitive)) {
@@ -176,5 +197,19 @@ QString folderOfPart(const QString& package) {
     }
     // Items have the same names as in files, except for the ending. Without it, they would be taken for maps
     const QString category = categoryOf(package + "_SF");
-    return category.isEmpty() ? "Misc" : QString(category).remove(' ');
+    return category.isEmpty() ? "Misc" : folderOfCategory(category);
+}
+
+bool isPartIncluded(const QString& package, quint32 categories) {
+    const QString folder = folderOfPart(package).section('/', 0, 0);
+    // The sounds of SFX_ packages are those of cars and the ball in general
+    if (folder == "Core" || package.startsWith("SFX_", Qt::CaseInsensitive)) {
+        return true;
+    }
+    for (int i = 0; i < packageCategories().size(); ++i) {
+        if (folderOfCategory(packageCategories()[i].name) == folder) {
+            return categories & (1u << i);
+        }
+    }
+    return true;
 }

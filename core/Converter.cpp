@@ -94,13 +94,19 @@ struct Split {
     std::string current;    // the title of the package that gets written, in lower case
 };
 
+PartUse useOf(const PartUses& uses, const std::string& title) {
+    const auto it = uses.find(title);
+    return it == uses.end() ? PartUse::Generate : it->second;
+}
+
 class Converter {
 public:
-    Converter(const Package& p, Schema& s, const Options& o, const KeySet& elsewhere, Report* r, Split* split = nullptr) :
+    Converter(const Package& p, Schema& s, const Options& o, const KeySet& elsewhere, const PartUses& uses, Report* r, Split* split = nullptr) :
         mPackage(p),
         mSchema(s),
         mOptions(o),
         mElsewhere(elsewhere),
+        mUses(uses),
         mReport(r),
         mSplit(split),
         mCaches(o.textureCaches),
@@ -224,7 +230,7 @@ private:
         i.object = &o;
         if (mSplit) {
             const std::string group = groupTitle(mPackage, o);
-            if (group.empty() || isUdkPackage(group) || isOmitted(group)) {
+            if (group.empty() || isUdkPackage(group) || isOmitted(group) || useOf(mUses, group) == PartUse::Omit) {
                 return drop(i, "");
             }
         }
@@ -484,7 +490,11 @@ private:
     bool isImportable(std::int32_t reference) const {
         const Object& o = *mPackage.object(reference);
         const Object* group = groupOf(mPackage, o);
-        return !group || mSchema.hasPackage(group->name.str()) || mElsewhere.contains(keyOf(mPackage, o));
+        if (!group) {
+            const std::string path = lower(fullPath(o));
+            return useOf(mUses, path.substr(0, path.find('.'))) != PartUse::Omit;
+        }
+        return mSchema.hasPackage(group->name.str()) || mElsewhere.contains(keyOf(mPackage, o));
     }
 
     bool alive(std::int32_t reference) const {
@@ -495,7 +505,7 @@ private:
             return reference < 0 ? isImportable(reference) : mItems[static_cast<std::size_t>(reference) - 1].kept;
         }
         const std::string path = lower(fullPath(*mPackage.object(reference))), title = path.substr(0, path.find('.'));
-        return title != path && !isOmitted(title)
+        return title != path && !isOmitted(title) && useOf(mUses, title) != PartUse::Omit
             && (mSplit->objects.contains(keyOf(mPackage, *mPackage.object(reference))) || isUdkPackage(title)
                 || (!groupOf(mPackage, *mPackage.object(reference)) && reference < 0 && !mSplit->titles.contains(title)));
     }
@@ -1042,6 +1052,7 @@ private:
     Schema& mSchema;
     const Options& mOptions;
     const KeySet& mElsewhere;
+    const PartUses& mUses;
     Report* mReport;
     Split* mSplit;
     TextureCaches mCaches;
@@ -1091,17 +1102,19 @@ std::string groupTitle(const Package& package, const Object& object) {
     return group ? lower(group->name.str()) : "";
 }
 
-Bytes convert(const Package& package, Schema& schema, const Options& options, const KeySet& elsewhere, Report& report) {
-    return Converter(package, schema, options, elsewhere, &report).run();
+Bytes convert(const Package& package, Schema& schema, const Options& options, const KeySet& elsewhere, const PartUses& uses,
+    Report& report)
+{
+    return Converter(package, schema, options, elsewhere, uses, &report).run();
 }
 
-void split(const std::vector<const Package*>& packages, std::size_t which, Schema& schema, const Options& options,
+void split(const std::vector<const Package*>& packages, std::size_t which, Schema& schema, const Options& options, const PartUses& uses,
     const std::function<bool(const std::string&, Bytes, const Report&)>& done) {
     Split all;
     const KeySet none;
     std::deque<Converter> parts;
     for (const Package* p : packages) {
-        parts.emplace_back(*p, schema, options, none, nullptr, &all).analyse();
+        parts.emplace_back(*p, schema, options, none, uses, nullptr, &all).analyse();
     }
     for (Converter& part : parts) {
         part.enter();
@@ -1110,6 +1123,9 @@ void split(const std::vector<const Package*>& packages, std::size_t which, Schem
         part.prepare();
     }
     for (const std::string& title : parts[which].titles()) {
+        if (useOf(uses, title) != PartUse::Generate) {
+            continue;
+        }
         all.current = title;
         Output output;
         for (Converter& part : parts) {

@@ -219,13 +219,15 @@ std::size_t sizeOfName(const Name& name) {
     return 4 + (isUtf16 ? 2 : 1) * (name.text.size() + 1) + 8;
 }
 
-// Adds all objects for which `counts` returns true
-void add(PartialPackage& file, PackageContent& out, const std::function<bool(const Object&)>& counts) {
+// Adds each object to what `contentOf` returns for it, unless that is null
+void add(PartialPackage& file, const std::function<PackageContent*(const Object&)>& contentOf) {
     const Package& package = file.package();
     for (const Object& o : package.exports) {
-        if (!counts(o)) {
+        PackageContent* const content = contentOf(o);
+        if (!content) {
             continue;
         }
+        PackageContent& out = *content;
         out.rest += EXPORT_SIZE + OBJECT_EXTRA;
         if (o.className == "StaticMesh" || o.className == "SkeletalMesh") {
             PackageContent::MeshSize mesh;
@@ -300,11 +302,11 @@ PackageContent inspect(const std::filesystem::path& path) {
             out.rest += 2 * (o.className.size() + REPORT_CLASS_SIZE);
         }
     }
-    add(file, out, [&](const Object& o) { return !isAlwaysRemoved(package, o); });
+    add(file, [&](const Object& o) { return isAlwaysRemoved(package, o) ? nullptr : &out; });
     return out;
 }
 
-PackageContent inspectSplit(const std::vector<std::filesystem::path>& paths, const std::string& title) {
+std::map<std::string, PackageContent> inspectSplit(const std::vector<std::filesystem::path>& paths, const std::string& title) {
     std::deque<PartialPackage> files;
     const PartialPackage* which = nullptr;
     for (const std::filesystem::path& path : paths) {
@@ -316,25 +318,23 @@ PackageContent inspectSplit(const std::vector<std::filesystem::path>& paths, con
     if (!which) {
         throw PackageError("the package was not found");
     }
-    std::set<std::string> groups;
+    // Each package has its own header, and names and imports for its objects
+    std::map<std::string, PackageContent> out;
     for (const Object& o : which->package().exports) {
         if (isSplitOff(which->package(), o)) {
-            groups.insert(groupTitle(which->package(), o));
+            out[groupTitle(which->package(), o)].rest = HEADER_SIZE + REPORT_SIZE;
         }
     }
-
-    // Each package has its own header, and names and imports for its objects
-    PackageContent out;
-    out.rest = (HEADER_SIZE + REPORT_SIZE) * groups.size();
     std::set<std::string> objects;
     for (PartialPackage& file : files) {
         const Package& package = file.package();
-        add(file, out, [&](const Object& o) {
-            if (!isSplitOff(package, o) || !groups.contains(groupTitle(package, o)) || !objects.insert(keyOf(package, o)).second) {
-                return false;
+        add(file, [&](const Object& o) -> PackageContent* {
+            const auto part = isSplitOff(package, o) ? out.find(groupTitle(package, o)) : out.end();
+            if (part == out.end() || !objects.insert(keyOf(package, o)).second) {
+                return nullptr;
             }
-            out.rest += sizeOfName(o.name) + SPLIT_EXTRA;
-            return true;
+            part->second.rest += sizeOfName(o.name) + SPLIT_EXTRA;
+            return &part->second;
             });
     }
     return out;

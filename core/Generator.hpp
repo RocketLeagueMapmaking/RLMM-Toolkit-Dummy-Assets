@@ -40,8 +40,10 @@ struct GeneratedPackage {
 class Generator {
 public:
     // Compiled scripts of a UDK work as well as the game's packages. Without Startup, references to what is only in there
-    // are lost. Throws a PackageError if one cannot be read.
-    explicit Generator(const std::vector<std::filesystem::path>& scripts, const std::filesystem::path& startup = {});
+    // are lost. `useOf` gets the title of each package that split() can generate, in lower case. Without it, all are generated.
+    // Throws a PackageError if one cannot be read.
+    explicit Generator(const std::vector<std::filesystem::path>& scripts, const std::filesystem::path& startup = {},
+        const std::function<PartUse(const std::string& title)>& useOf = {});
 
     // Declarations that could not be read
     const std::vector<std::string>& failures() const { return mFailures; }
@@ -58,7 +60,8 @@ private:
 
     Schema mSchema;
     std::optional<Package> mStartup;
-    KeySet mSplitOff;    // what is in the packages after a split
+    PartUses mUses;
+    KeySet mSplitOff;    // what is in the packages after a split, other than omitted ones
     std::vector<std::string> mFailures;
 };
 

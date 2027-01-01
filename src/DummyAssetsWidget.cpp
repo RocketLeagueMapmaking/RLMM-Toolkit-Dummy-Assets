@@ -481,10 +481,19 @@ void DummyAssetsWidget::updateEstimate() {
     std::uint64_t size = 0;
     QStringList missing;
     const QList<QTreeWidgetItem*> items = checkedPackages();
+    QStringList titles;
+    for (const QTreeWidgetItem* item : items) {
+        titles.append(item->text(PackageColumn));
+    }
+    const quint32 categories = selectedCategories(titles);
     for (const QTreeWidgetItem* item : items) {
         const QString file = item->data(PackageColumn, FILE_ROLE).toString();
         if (const auto it = mInspected.constFind(file); it != mInspected.constEnd()) {
-            size += dummyassets::estimateSize(it->content, options, caches);
+            for (const auto& [part, content] : it->contents) {
+                if (part.empty() || isPartIncluded(QString::fromStdString(part), categories)) {
+                    size += dummyassets::estimateSize(content, options, caches);
+                }
+            }
         }
         else {
             missing.append(file);
@@ -526,8 +535,12 @@ void DummyAssetsWidget::startInspection(const QStringList& files, int total) {
             Inspected inspected{ info.size(), info.lastModified(), {} };
             try {
                 const std::string title = PackageFiles::titleOf(file).toStdString();
-                inspected.content = dummyassets::isCombinedPackage(title) ? dummyassets::inspectSplit(combined, title)
-                    : dummyassets::inspect(info.filesystemFilePath());
+                if (dummyassets::isCombinedPackage(title)) {
+                    inspected.contents = dummyassets::inspectSplit(combined, title);
+                }
+                else {
+                    inspected.contents.emplace(std::string(), dummyassets::inspect(info.filesystemFilePath()));
+                }
             }
             catch (const std::exception&) {
                 // Nothing can be generated from it either

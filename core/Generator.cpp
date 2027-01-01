@@ -84,7 +84,8 @@ std::size_t GeneratedPackage::objectCount() const {
     return count;
 }
 
-Generator::Generator(const std::vector<std::filesystem::path>& scripts, const std::filesystem::path& startup) {
+Generator::Generator(const std::vector<std::filesystem::path>& scripts, const std::filesystem::path& startup,
+    const std::function<PartUse(const std::string&)>& useOf) {
     for (const std::filesystem::path& path : scripts) {
         try {
             mSchema.add(Package::load(path));
@@ -110,7 +111,14 @@ Generator::Generator(const std::vector<std::filesystem::path>& scripts, const st
     }
     for (const Package* package : combined()) {
         for (const Object& o : package->exports) {
-            if (isGrouped(*package, o)) {
+            if (!isGrouped(*package, o)) {
+                continue;
+            }
+            const auto [part, isNew] = mUses.try_emplace(groupTitle(*package, o), PartUse::Generate);
+            if (isNew && useOf && isSplitOff(*package, o)) {
+                part->second = useOf(part->first);
+            }
+            if (part->second != PartUse::Omit) {
                 mSplitOff.insert(keyOf(*package, o));
             }
         }
@@ -134,7 +142,7 @@ void Generator::split(const std::string& title, const Options& options, const st
     if (it == packages.end()) {
         throw PackageError("the package was not found");
     }
-    dummyassets::split(packages, static_cast<std::size_t>(it - packages.begin()), mSchema, options,
+    dummyassets::split(packages, static_cast<std::size_t>(it - packages.begin()), mSchema, options, mUses,
         [&](const std::string& name, Bytes data, const Report& report) {
             GeneratedPackage result;
             result.title = name;
@@ -157,7 +165,7 @@ GeneratedPackage Generator::generate(const std::filesystem::path& path, const Op
     result.title = package.title;
     std::error_code error;
     result.sizeBefore = std::filesystem::file_size(path, error);
-    result.data = convert(package, mSchema, options, mSplitOff, result.report);
+    result.data = convert(package, mSchema, options, mSplitOff, mUses, result.report);
     return result;
 }
 

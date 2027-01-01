@@ -66,8 +66,14 @@ int main(int argc, char** argv) {
                     const std::string title = dummyassets::Package::titleOf(arguments[i]);
                     std::vector<std::filesystem::path> all = scripts;
                     all.insert(all.begin(), dummyassets::findPackage(arguments[0], "Startup"));
-                    estimate = dummyassets::estimateSize(
-                        dummyassets::isCombinedPackage(title) ? dummyassets::inspectSplit(all, title) : dummyassets::inspect(arguments[i]), options, caches);
+                    if (dummyassets::isCombinedPackage(title)) {
+                        for (const auto& [part, content] : dummyassets::inspectSplit(all, title)) {
+                            estimate += dummyassets::estimateSize(content, options, caches);
+                        }
+                    }
+                    else {
+                        estimate = dummyassets::estimateSize(dummyassets::inspect(arguments[i]), options, caches);
+                    }
                 }
                 catch (const dummyassets::PackageError& e) {
                     std::cout << "Cannot be inspected: " << e.what() << "\n";    // then it must not be possible to generate, either
