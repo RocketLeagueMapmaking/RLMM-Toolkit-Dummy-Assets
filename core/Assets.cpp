@@ -137,7 +137,8 @@ std::vector<Mesh::Section> readSections(const Package& package, Reader& r) {
         section.oldCollision = r.i32();
         section.shadow = r.i32();
         const std::int32_t first = r.i32(), count = r.i32();
-        if (first != next || count < 0) {
+        // Without triangles, it is 0 instead
+        if (count < 0 || (first != next && count > 0)) {
             throw PackageError("the sections do not follow each other");
         }
         section.triangles = static_cast<std::size_t>(count);
@@ -153,12 +154,22 @@ std::vector<Mesh::Section> readSections(const Package& package, Reader& r) {
     return out;
 }
 
+// Gives every section at least one triangle, so that its material slot exists in UDK as well. The added ones have no area
+void fillEmptySections(Mesh& mesh) {
+    std::size_t first = 0;
+    for (Mesh::Section& section : mesh.sections) {
+        if (!section.triangles) {
+            mesh.triangles.insert(mesh.triangles.begin() + static_cast<std::ptrdiff_t>(first), Triangle {});
+            section.triangles = 1;
+            section.collision = section.oldCollision = 0;
+        }
+        first += section.triangles;
+    }
+}
+
 // `r` is behind the size of the elements
 void readVertices(Reader& r, Mesh& mesh, bool onlySizes) {
     const auto count = static_cast<std::size_t>(r.count(12));
-    if (count > 65535) {
-        throw PackageError("too many vertices");
-    }
     mesh.vertices.resize(count);
     if (onlySizes) {
         r.skip(12 * std::int64_t(count));
@@ -198,17 +209,25 @@ void readVertices(Reader& r, Mesh& mesh, bool onlySizes) {
     r.skip(4);
     const std::int32_t colors = r.i32();
     if (colors) {
-        if (arrayCount(r, 4) != count || colors != static_cast<std::int32_t>(count)) {
+        const std::size_t stored = arrayCount(r, 4);
+        if (colors < 0 || stored != static_cast<std::size_t>(colors)) {
             throw PackageError("the vertex colors do not fit");
         }
-        mesh.hasColors = true;
-        for (Mesh::Vertex& v : mesh.vertices) {
-            v.color = r.u32();
+        // Some meshes still have those of an earlier version. Vertices use the color at their own position
+        Reader at = r;
+        r.skip(4 * std::int64_t(stored));
+        mesh.hasColors = stored >= count;
+        for (std::size_t k = 0; mesh.hasColors && k < count; ++k) {
+            mesh.vertices[k].color = at.u32();
         }
     }
     r.skip(4);
 
-    const std::size_t indices = arrayCount(r, 2);
+    const std::int32_t indexSize = Reader(r).i32();
+    if (indexSize != 2 && indexSize != 4) {
+        throw PackageError("unexpected index size");
+    }
+    const std::size_t indices = arrayCount(r, indexSize);
     std::size_t triangles = 0;
     for (const Mesh::Section& s : mesh.sections) {
         triangles += s.triangles;
@@ -220,12 +239,15 @@ void readVertices(Reader& r, Mesh& mesh, bool onlySizes) {
     if (!onlySizes) {
         for (Triangle& t : mesh.triangles) {
             for (std::uint32_t& i : t) {
-                i = r.get<std::uint16_t>();
+                i = indexSize == 2 ? r.get<std::uint16_t>() : r.u32();
                 if (i >= count) {
                     throw PackageError("invalid vertex index");
                 }
             }
         }
+    }
+    if (triangles) {
+        fillEmptySections(mesh);
     }
 }
 

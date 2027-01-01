@@ -654,7 +654,7 @@ private:
             materials.push_back(0);
         }
 
-        Mesh mesh = reduce(i, source.mesh, error);
+        Mesh mesh = reduce(i, source.mesh, error, MAX_STATIC_VERTICES);
         const bool isOriginal = !mesh.triangles.empty();
         if (!isOriginal) {
             mesh = mOptions.maxVertices == NO_FACES ? invisibleMesh(source.bounds, materials) : boxMesh(source.bounds, materials);
@@ -672,13 +672,14 @@ private:
         dummyassets::writeMesh(e, source.bounds, mesh, keepsCollision ? resolve(source.body) : 0, guid(mPackage.path(*i.object, false)));
     }
 
-    // The geometry within the limit, or nothing if there has to be a box or no faces. Moves it out of `original`
-    Mesh reduce(const Item& i, Mesh& original, std::string& error) {
+    // The geometry within the limits, or nothing if there has to be a box or no faces. Moves it out of `original`
+    Mesh reduce(const Item& i, Mesh& original, std::string& error, std::size_t most = UNLIMITED) {
         Mesh mesh;
         if (mOptions.maxVertices > 0) {
             if (!original.triangles.empty()) {
-                const bool fits = original.vertices.size() <= static_cast<std::size_t>(mOptions.maxVertices);
-                mesh = fits ? std::move(original) : simplify(original, static_cast<std::size_t>(mOptions.maxVertices));
+                const std::size_t limit = std::min(most, static_cast<std::size_t>(mOptions.maxVertices));
+                const bool fits = original.vertices.size() <= limit;
+                mesh = fits ? std::move(original) : simplify(original, limit);
                 mReport->notes[mesh.triangles.empty() ? "Meshes with too many materials for the vertex limit, replaced with boxes"
                         : fits                       ? "Meshes with all vertices"
                                                      : "Meshes simplified"]++;

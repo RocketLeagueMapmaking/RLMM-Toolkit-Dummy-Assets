@@ -61,7 +61,7 @@ All assets retain their name, path, class and settings, so that references in a 
 
 | Asset | Content |
 |---|---|
-| Meshes | Only the highest level of detail. [meshoptimizer](https://github.com/zeux/meshoptimizer) reduces the vertices, and every material slot keeps at least one triangle. If a mesh has too many materials for the vertex limit, it is replaced with a box. Simple collision is only included without a vertex limit. UDK saves it in maps, where another shape could replace the original one in the game |
+| Meshes | Only the highest level of detail. [meshoptimizer](https://github.com/zeux/meshoptimizer) reduces the vertices, and every material slot keeps at least one triangle. If a mesh has too many materials for the vertex limit, it is replaced with a box. Static meshes never have more than 65,535 vertices, which is what UDK supports. Simple collision is only included without a vertex limit. UDK saves it in maps, where another shape could replace the original one in the game |
 | Skeletal meshes | The same qualities, always with the complete skeleton, sockets and list of materials. Vertices keep their bones when a mesh is simplified, and a box follows the root bone. Simulated cloth and collision per polygon are removed |
 | Physics assets | Copied |
 | Textures | The game's own smaller versions up to the limit. Textures stored only in full size are downscaled. Below 4 pixels, compressed formats are replaced with A8R8G8B8 |

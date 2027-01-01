@@ -55,12 +55,15 @@ Mesh invisibleMesh(const Bounds& bounds, const std::vector<std::int32_t>& materi
 // there are too many sections for that, the result is empty.
 Mesh simplify(const Mesh& mesh, std::size_t maxVertices);
 
+// UDK has 16 bits for the vertices of a triangle in a static mesh. The game can have more
+constexpr std::size_t MAX_STATIC_VERTICES = 65535;
+
 // World units per unit of UV, as UDK stores it for the streaming of textures
 float streamingFactor(const Mesh& mesh, std::size_t uvSet);
 
 std::uint16_t toHalf(float value);
 
-// The native data of a StaticMesh, with at most 65,535 vertices. A mesh without sections is valid as well, but nothing is drawn. `body` is the
+// The native data of a StaticMesh, with at most MAX_STATIC_VERTICES. A mesh without sections is valid as well, but nothing is drawn. `body` is the
 // reference to the simple collision
 void writeMesh(Output::Export& e, const Bounds& bounds, const Mesh& mesh, std::int32_t body, View guid);
 

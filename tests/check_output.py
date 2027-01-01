@@ -66,7 +66,7 @@ def geometry(r):
     _, count = r.unpack("2i"); colors = []
     if count: r.skip(8); colors = [r.unpack("I") for _ in range(count)]
     if r.i32() != len(at): raise Broken("another number of vertices")
-    _, m = r.unpack("2i"); flat = r.unpack(f"{m}H") if m else (); return at, frames, colors, [flat[i:i + 3] for i in range(0, m, 3)]
+    size, m = r.unpack("2i"); flat = r.unpack(f"{m}{'I' if size == 4 else 'H'}") if m else (); return at, frames, colors, [flat[i:i + 3] for i in range(0, m, 3)]
 
 
 PLACED = {}
@@ -86,8 +86,17 @@ def placed(p):
     return PLACED[id(p)]
 
 
+def expected(parts, original):
+    """What an unlimited result has: an empty section gets a triangle without an area, and leftover colors are gone"""
+    at, frames, colors, triangles = original; out = []; spans = []
+    for _, first, count, *_ in parts:
+        spans.append((3 * len(out), count or 1)); out += triangles[first // 3:first // 3 + count] if count else [(0, 0, 0)]
+    return at, frames, colors[:len(at)] if len(colors) >= len(at) else [], out, spans
+
+
 def check_mesh(old, new, o, n, offset, limit):
     _, r = old.read(o); want = sections(r, offset); original = geometry(r) if limit not in ("box", "0") else None; _, r = new.read(n)
+    if original and len(original[0]) > 65535 and limit == "all": limit = "65535"
     bounds, box, nodes, tree, (raw_at, raw_count, raw_size), parts = sections(r, True)
     if any(abs(a - b) > 1e-3 * max(1, abs(a)) for a, b in zip(want[0][:6], bounds)): wrong(n, f"bounds {want[0]} became {bounds}")
     materials = [str(old.ref(s[0])) for s in want[5]]
@@ -101,8 +110,7 @@ def check_mesh(old, new, o, n, offset, limit):
     if limit == "0" and (len(triangles) != len(parts) or tree or any(s[5] for s in parts) or any(abs(a - b) > 1e-3 * max(1, abs(a)) for v in at for a, b in zip(v, bounds))): wrong(n, "isn't invisible")
     if limit.isdigit() and len(at) > int(limit) and 3 * len(parts) <= int(limit): wrong(n, f"{len(at)} vertices are too many")
     if original and (limit == "all" or len(original[0]) <= int(limit)):
-        used = sum(s[2] for s in want[5])
-        if (at, frames, colors) != original[:3] or triangles != original[3][:used] or [s[1:3] for s in parts] != [s[1:3] for s in want[5]]: wrong(n, "isn't the original")
+        if (at, frames, colors, triangles, [s[1:3] for s in parts]) != expected(want[5], original): wrong(n, "isn't the original")
     elif original and 3 * len(parts) <= int(limit):        # else it is a box
         known = set(original[0])
         if any(v not in known for v in at): wrong(n, "has new vertices")
@@ -128,7 +136,7 @@ def check_mesh(old, new, o, n, offset, limit):
         a, b, c = (at[i] for i in t); u, v = [b[k] - a[k] for k in range(3)], [c[k] - a[k] for k in range(3)]
         cross = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; size = math.hypot(*cross)
         normal = [x / 127.5 - 1 for x in frames[t[0]][4:7]]; middle = [(bounds[k] - a[k]) for k in range(3)]
-        if size == 0 and limit == "0": continue
+        if size == 0 and (limit == "0" or t[0] == t[1] == t[2]): raw.skip(372); continue
         if size == 0 and not original: wrong(n, "a triangle without an area"); continue
         if not original and sum(-x / size * y for x, y in zip(cross, normal)) < 0.98: wrong(n, "a triangle faces away from its normal")
         got = raw.unpack("9f"); raw.skip(372 - 36)
